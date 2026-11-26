@@ -1,0 +1,555 @@
+// Cricket Scorer — client. Plain JS, no build step.
+"use strict";
+
+const $ = (s, el = document) => el.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const app = $("#app");
+const params = new URLSearchParams(location.search);
+const MID = (params.get("m") || "").toUpperCase();
+
+let M = null;            // match data
+let isScorer = false;
+let pin = null;
+let tab = "live";
+let mod = "";            // pending extra modifier: wd | nb | b | lb
+let saving = 0;
+let ws = null;
+
+// ---------- utils ----------
+function toast(msg) {
+  const t = $("#toast"); t.textContent = msg; t.classList.remove("hidden");
+  clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.add("hidden"), 2200);
+}
+function oversStr(balls) { return Math.floor(balls / 6) + "." + (balls % 6); }
+function rate(runs, balls) { return balls ? ((runs * 6) / balls).toFixed(2) : "0.00"; }
+function genId() { const a = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; let s = ""; for (let i = 0; i < 6; i++) s += a[Math.floor(Math.random() * a.length)]; return s; }
+function recent() { try { return JSON.parse(localStorage.getItem("recent") || "[]"); } catch { return []; } }
+function addRecent(id, title) {
+  try { const r = recent().filter((x) => x.id !== id); r.unshift({ id, title }); localStorage.setItem("recent", JSON.stringify(r.slice(0, 15))); } catch {}
+}
+function getPin(id) { try { return localStorage.getItem("pin_" + id); } catch { return null; } }
+function setPin(id, p) { try { localStorage.setItem("pin_" + id, p); } catch {} }
+
+function modal(html, onMount) {
+  $("#modalCard").innerHTML = html; $("#modal").classList.remove("hidden");
+  onMount && onMount($("#modalCard"));
+}
+function closeModal() { $("#modal").classList.add("hidden"); }
+$("#modal").addEventListener("click", (e) => { if (e.target.id === "modal") closeModal(); });
+
+// ---------- stats engine ----------
+const isLegal = (b) => b.x !== "wd" && b.x !== "nb";
+const ballTotal = (b) => b.r + (b.x === "wd" || b.x === "nb" ? 1 : 0) + (b.xr || 0);
+const bowlerRuns = (b) => b.r + (b.x === "wd" || b.x === "nb" ? 1 + (b.x === "wd" ? b.xr || 0 : 0) : 0);
+const bowlerWicket = (b) => b.w && !["Run out", "Retired"].includes(b.w.how);
+
+function ballLabel(b) {
+  let t;
+  if (b.x === "wd") t = (1 + (b.xr || 0) > 1 ? 1 + b.xr : "") + "Wd";
+  else if (b.x === "nb") t = "Nb" + (b.r ? "+" + b.r : "");
+  else if (b.x === "b") t = b.xr + "B";
+  else if (b.x === "lb") t = b.xr + "Lb";
+  else t = b.r === 0 ? "•" : String(b.r);
+  if (b.w) t = "W" + (ballTotal(b) ? "+" + ballTotal(b) : "");
+  return t;
+}
+function ballClass(b) {
+  if (b.w) return "w";
+  if (b.x) return "x";
+  if (b.r === 4) return "b4";
+  if (b.r === 6) return "b6";
+  if (b.r === 0) return "dot";
+  return "";
+}
+
+function computeInnings(inn) {
+  const S = { total: 0, wkts: 0, legal: 0, ext: { wd: 0, nb: 0, b: 0, lb: 0 }, bat: {}, bowl: {}, bowlOrder: [], overs: [], fow: [], pship: { r: 0, b: 0 } };
+  const batter = (i) => (S.bat[i] ||= { r: 0, b: 0, f: 0, s: 0, out: null });
+  const bowler = (i) => { if (!S.bowl[i]) { S.bowl[i] = { balls: 0, r: 0, w: 0, m: 0, wd: 0, nb: 0, dots: 0 }; S.bowlOrder.push(i); } return S.bowl[i]; };
+  for (const i of inn.order) batter(i);
+  let over = null;
+  for (const b of inn.balls) {
+    const ov = Math.floor(S.legal / 6);
+    if (!over || over.n !== ov) { over = { n: ov, bowler: b.b, balls: [], runs: 0, wk: 0, conceded: 0 }; S.overs.push(over); }
+    over.balls.push(b);
+    const tot = ballTotal(b);
+    S.total += tot; over.runs += tot;
+    S.pship.r += tot;
+    const bt = batter(b.s), bw = bowler(b.b);
+    if (b.x !== "wd") { bt.b++; S.pship.b++; }
+    bt.r += b.r;
+    if (b.r === 4 && !b.x?.match(/^(b|lb)$/)) bt.f++;
+    if (b.r === 6) bt.s++;
+    if (b.x === "wd") S.ext.wd += 1 + (b.xr || 0);
+    else if (b.x === "nb") S.ext.nb += 1;
+    else if (b.x === "b") S.ext.b += b.xr;
+    else if (b.x === "lb") S.ext.lb += b.xr;
+    if (b.x === "wd") bw.wd += 1 + (b.xr || 0);
+    if (b.x === "nb") bw.nb += 1;
+    const br = bowlerRuns(b);
+    bw.r += br; over.conceded += br;
+    if (isLegal(b)) { S.legal++; bw.balls++; if (tot === 0) bw.dots++; }
+    if (b.w) {
+      S.wkts++; over.wk++;
+      if (bowlerWicket(b)) bw.w++;
+      batter(b.w.out).out = b.w;
+      S.fow.push({ n: S.wkts, score: S.total, out: b.w.out, over: oversStr(S.legal) });
+      S.pship = { r: 0, b: 0 };
+    }
+    if (isLegal(b) && S.legal % 6 === 0 && over.balls.filter(isLegal).length === 6 && over.conceded === 0) bowler(over.bowler).m++;
+  }
+  S.extras = S.ext.wd + S.ext.nb + S.ext.b + S.ext.lb;
+  return S;
+}
+
+function howOut(w, M, inn) {
+  if (!w) return "not out";
+  const bowlName = M.teams[inn.bowl].players[w.bowler] ?? "";
+  const f = w.fielder != null && w.fielder !== "" ? M.teams[inn.bowl].players[w.fielder] : "";
+  switch (w.how) {
+    case "Bowled": return "b " + bowlName;
+    case "Caught": return (f && f !== bowlName ? "c " + f + " " : "c & ") + "b " + bowlName;
+    case "LBW": return "lbw b " + bowlName;
+    case "Stumped": return "st " + (f || "wk") + " b " + bowlName;
+    case "Hit wicket": return "hit wicket b " + bowlName;
+    case "Run out": return "run out" + (f ? " (" + f + ")" : "");
+    default: return w.how.toLowerCase();
+  }
+}
+
+function target() { return M.innings.length > 1 ? computeInnings(M.innings[0]).total + 1 : null; }
+function maxWkts(inn) { return Math.min(M.perSide, M.teams[inn.bat].players.length) - 1; }
+
+function inningsOver(inn, S) {
+  if (S.wkts >= maxWkts(inn)) return "All out";
+  if (S.legal >= M.overs * 6) return "Overs complete";
+  const idx = M.innings.indexOf(inn);
+  if (idx === 1 && S.total >= target()) return "Target reached";
+  return null;
+}
+
+function resultText() {
+  if (M.innings.length < 2) return "";
+  const A = computeInnings(M.innings[0]), B = computeInnings(M.innings[1]);
+  const i2 = M.innings[1];
+  if (B.total >= A.total + 1) { const w = maxWkts(i2) - B.wkts; return `${M.teams[i2.bat].name} won by ${w} wicket${w === 1 ? "" : "s"}`; }
+  if (!i2.closed) return "";
+  if (B.total === A.total) return "Match tied";
+  const r = A.total - B.total; return `${M.teams[i2.bowl].name} won by ${r} run${r === 1 ? "" : "s"}`;
+}
+
+// ---------- persistence / sync ----------
+async function save() {
+  if (!isScorer) return;
+  saving++;
+  try {
+    const res = await fetch("/api/match/" + MID, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ pin, data: M }) });
+    if (!res.ok) { const j = await res.json().catch(() => ({})); toast(j.error || "Save failed"); }
+  } catch { toast("Offline — will retry on next change"); }
+  finally { saving--; }
+}
+function commit() { render(); save(); }
+
+function connect() {
+  const proto = location.protocol === "https:" ? "wss" : "ws";
+  ws = new WebSocket(`${proto}://${location.host}/api/match/${MID}/ws`);
+  const sync = $("#sync");
+  ws.onopen = () => { sync.textContent = "● live"; sync.className = "sync on"; };
+  ws.onclose = () => { sync.textContent = "● reconnecting"; sync.className = "sync off"; setTimeout(connect, 2000); };
+  ws.onmessage = (e) => {
+    if (e.data === "pong") return;
+    const msg = JSON.parse(e.data);
+    if (msg.type === "state") {
+      if (saving && isScorer) return; // our own write is in flight
+      if (!msg.data && !M) { M = null; render(); return; }
+      if (msg.data && (!M || (msg.data.updatedAt || 0) >= (M.updatedAt || 0))) { M = msg.data; render(); }
+    }
+  };
+  clearInterval(connect._p); connect._p = setInterval(() => ws.readyState === 1 && ws.send("ping"), 25000);
+}
+
+// ---------- home ----------
+function renderHome() {
+  $("#matchInfo").textContent = "";
+  $("#sync").classList.add("hidden");
+  const r = recent();
+  app.innerHTML = `
+  <div class="grid2">
+    <div class="card">
+      <h2>New match</h2>
+      <p class="muted">Create a match, set a scorer PIN, then share the link. Anyone with the link can watch live; only someone with the PIN can score.</p>
+      <label>Match title</label><input id="nTitle" placeholder="e.g. Staff XI v Students XI">
+      <label>Scorer PIN (keep it private)</label><input id="nPin" inputmode="numeric" placeholder="e.g. 4821">
+      <div class="row" style="margin-top:12px"><button class="primary" id="nGo">Create match</button></div>
+    </div>
+    <div class="card">
+      <h2>Open a match</h2>
+      <label>Match code</label><input id="jCode" placeholder="6-letter code" style="text-transform:uppercase">
+      <div class="row" style="margin-top:12px"><button id="jGo">Open</button></div>
+      ${r.length ? `<h3 style="margin-top:18px">Recent</h3><div class="list">${r.map((x) => `<a href="/?m=${esc(x.id)}">${esc(x.title || "Match")} <span class="badge">${esc(x.id)}</span></a>`).join("")}</div>` : ""}
+    </div>
+  </div>`;
+  $("#nGo").onclick = async () => {
+    const title = $("#nTitle").value.trim() || "Cricket match";
+    const p = $("#nPin").value.trim();
+    if (p.length < 3) return toast("Choose a PIN of at least 3 characters");
+    const id = genId();
+    const data = {
+      id, title, status: "setup", overs: 20, perSide: 11,
+      teams: [{ name: "Team A", players: [] }, { name: "Team B", players: [] }],
+      battingFirst: 0, toss: "", innings: [], createdAt: Date.now(),
+    };
+    const res = await fetch("/api/match/" + id, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ pin: p, data }) });
+    if (!res.ok) return toast("Could not create match");
+    setPin(id, p); addRecent(id, title);
+    location.href = "/?m=" + id;
+  };
+  $("#jGo").onclick = () => { const c = $("#jCode").value.trim().toUpperCase(); if (c) location.href = "/?m=" + c; };
+}
+
+// ---------- setup ----------
+function renderSetup() {
+  if (!isScorer) {
+    app.innerHTML = `<div class="card"><h2>${esc(M.title)}</h2><p class="muted">The scorer is still setting up teams. This page will update automatically.</p></div>${teamsCard()}`;
+    return;
+  }
+  const t = M.teams;
+  app.innerHTML = `
+  <div class="card">
+    <h2>Match setup</h2>
+    <div class="grid2">
+      <div><label>Title</label><input id="sTitle" value="${esc(M.title)}"></div>
+      <div class="row" style="gap:10px">
+        <div style="flex:1"><label>Overs per innings</label><input id="sOvers" type="number" min="1" max="100" value="${M.overs}"></div>
+        <div style="flex:1"><label>Players per side</label><input id="sPer" type="number" min="2" max="15" value="${M.perSide}"></div>
+      </div>
+    </div>
+  </div>
+  <div class="grid2">
+    ${[0, 1].map((i) => `
+    <div class="card">
+      <label>Team ${i + 1} name</label><input id="tName${i}" value="${esc(t[i].name)}">
+      <label>Players — one per line, in batting order</label>
+      <textarea id="tPlayers${i}" placeholder="Player 1&#10;Player 2&#10;...">${esc(t[i].players.join("\n"))}</textarea>
+    </div>`).join("")}
+  </div>
+  <div class="card">
+    <div class="grid2">
+      <div><label>Batting first</label><select id="sBat"><option value="0">Team 1</option><option value="1">Team 2</option></select></div>
+      <div><label>Toss / notes (optional)</label><input id="sToss" value="${esc(M.toss)}" placeholder="e.g. Team 1 won the toss and elected to bat"></div>
+    </div>
+    <div class="row" style="margin-top:14px"><button id="sSave">Save draft</button><span class="spacer"></span><button class="primary" id="sStart">Start match ▸</button></div>
+  </div>`;
+  $("#sBat").value = String(M.battingFirst);
+  const read = () => {
+    M.title = $("#sTitle").value.trim() || M.title;
+    M.overs = Math.max(1, parseInt($("#sOvers").value) || 20);
+    M.perSide = Math.max(2, parseInt($("#sPer").value) || 11);
+    for (const i of [0, 1]) {
+      M.teams[i].name = $("#tName" + i).value.trim() || "Team " + (i + 1);
+      M.teams[i].players = $("#tPlayers" + i).value.split("\n").map((s) => s.trim()).filter(Boolean);
+    }
+    M.battingFirst = +$("#sBat").value; M.toss = $("#sToss").value.trim();
+    addRecent(MID, M.title);
+  };
+  $("#sSave").onclick = () => { read(); save(); toast("Saved"); };
+  $("#sStart").onclick = () => {
+    read();
+    for (const i of [0, 1]) {
+      const need = M.perSide;
+      // pad with placeholder names so a quick game can start fast
+      while (M.teams[i].players.length < need) M.teams[i].players.push(`${M.teams[i].name} ${M.teams[i].players.length + 1}`);
+    }
+    M.status = "live";
+    M.innings = [newInnings(M.battingFirst)];
+    commit();
+  };
+}
+function newInnings(bat) { return { bat, bowl: 1 - bat, balls: [], order: [], cur: { s: null, ns: null, b: null }, closed: false }; }
+
+// ---------- scoring actions ----------
+function curInn() { return M.innings[M.innings.length - 1]; }
+
+function addBall(r, x = "", xr = 0, w = null) {
+  const inn = curInn();
+  const { s, ns, b } = inn.cur;
+  const ball = { s, ns, b, r, x, xr, w, t: Date.now() };
+  inn.balls.push(ball);
+  let ran = x === "wd" || x === "b" || x === "lb" ? xr : r;
+  let c = { s, ns, b };
+  if (ran % 2 === 1) [c.s, c.ns] = [c.ns, c.s];
+  if (w) { if (c.s === w.out) c.s = null; else if (c.ns === w.out) c.ns = null; }
+  const S = computeInnings(inn);
+  if (isLegal(ball) && S.legal % 6 === 0) { [c.s, c.ns] = [c.ns, c.s]; inn.lastBowler = b; c.b = null; }
+  inn.cur = c;
+  const end = inningsOver(inn, S);
+  if (end) { inn.closed = true; inn.endReason = end; finishCheck(); }
+  mod = "";
+  commit();
+}
+
+function finishCheck() {
+  if (M.innings.length === 2 && curInn().closed) { M.status = "done"; M.result = resultText(); }
+}
+
+function undo() {
+  const inn = curInn();
+  if (!inn.balls.length) {
+    if (M.innings.length === 2 && !inn.order.length) { M.innings.pop(); curInn().closed = false; delete curInn().endReason; M.status = "live"; commit(); }
+    return;
+  }
+  const b = inn.balls.pop();
+  inn.cur = { s: b.s, ns: b.ns, b: b.b };
+  // remove batters that came in after this ball and have faced nothing
+  const used = new Set(inn.balls.flatMap((x) => [x.s, x.ns]).concat([b.s, b.ns]));
+  inn.order = inn.order.filter((i) => used.has(i));
+  inn.closed = false; delete inn.endReason;
+  M.status = "live"; delete M.result;
+  commit();
+}
+
+function startSecond() {
+  M.innings.push(newInnings(1 - M.innings[0].bat));
+  commit();
+}
+
+function endInningsManually() {
+  if (!confirm("End this innings now?")) return;
+  curInn().closed = true; curInn().endReason = "Declared / ended";
+  finishCheck(); commit();
+}
+
+function wicketModal() {
+  const inn = curInn();
+  const bat = M.teams[inn.bat].players, fld = M.teams[inn.bowl].players;
+  const hows = ["Bowled", "Caught", "LBW", "Run out", "Stumped", "Hit wicket", "Retired"];
+  let how = "Bowled", out = inn.cur.s;
+  modal(`
+    <h2>Wicket</h2>
+    <label>How out</label><div class="opts" id="wHow">${hows.map((h) => `<button data-h="${h}" class="${h === how ? "sel" : ""}">${h}</button>`).join("")}</div>
+    <label>Batter out</label>
+    <div class="opts" id="wOut">${[inn.cur.s, inn.cur.ns].map((i) => `<button data-o="${i}" class="${i === out ? "sel" : ""}">${esc(bat[i])}${i === inn.cur.s ? " *" : ""}</button>`).join("")}</div>
+    <div id="wFieldWrap"><label>Fielder (optional)</label><select id="wField"><option value="">—</option>${fld.map((p, i) => `<option value="${i}">${esc(p)}</option>`).join("")}</select></div>
+    <div id="wRunsWrap" class="hidden"><label>Runs completed before run out</label><select id="wRuns">${[0, 1, 2, 3].map((n) => `<option>${n}</option>`).join("")}</select></div>
+    <div class="row" style="margin-top:14px"><button id="wCancel">Cancel</button><span class="spacer"></span><button class="primary" id="wOk">Confirm wicket</button></div>
+  `, (el) => {
+    const refresh = () => {
+      el.querySelectorAll("#wHow button").forEach((b) => b.classList.toggle("sel", b.dataset.h === how));
+      el.querySelectorAll("#wOut button").forEach((b) => b.classList.toggle("sel", +b.dataset.o === out));
+      $("#wRunsWrap", el).classList.toggle("hidden", how !== "Run out");
+      $("#wFieldWrap", el).classList.toggle("hidden", !["Caught", "Run out", "Stumped"].includes(how));
+      if (how !== "Run out" && how !== "Retired") out = inn.cur.s;
+    };
+    el.querySelectorAll("#wHow button").forEach((b) => (b.onclick = () => { how = b.dataset.h; refresh(); }));
+    el.querySelectorAll("#wOut button").forEach((b) => (b.onclick = () => { out = +b.dataset.o; if (!["Run out", "Retired"].includes(how)) how = "Run out"; refresh(); }));
+    $("#wCancel", el).onclick = closeModal;
+    $("#wOk", el).onclick = () => {
+      const w = { how, out, bowler: inn.cur.b, fielder: $("#wField", el).value === "" ? null : +$("#wField", el).value };
+      const runs = how === "Run out" ? +$("#wRuns", el).value : 0;
+      closeModal();
+      if (mod === "wd") addBall(0, "wd", runs, w);
+      else if (mod === "nb") addBall(runs, "nb", 0, w);
+      else if (mod === "b" || mod === "lb") addBall(0, mod, runs, w);
+      else addBall(runs, "", 0, w);
+    };
+    refresh();
+  });
+}
+
+function pressRun(n) {
+  if (mod === "wd") addBall(0, "wd", n);
+  else if (mod === "nb") addBall(n, "nb", 0);
+  else if (mod === "b" || mod === "lb") { if (n === 0) return toast("Byes need at least 1 run"); addBall(0, mod, n); }
+  else addBall(n);
+}
+
+// ---------- rendering ----------
+function teamsCard() {
+  return `<div class="grid2">${M.teams.map((t) => `<div class="card"><h3>${esc(t.name)}</h3>${t.players.length ? `<ol style="margin:0;padding-left:20px">${t.players.map((p) => `<li>${esc(p)}</li>`).join("")}</ol>` : `<p class="muted">No players yet</p>`}</div>`).join("")}</div>`;
+}
+
+function heroCard() {
+  const inn = curInn(), S = computeInnings(inn), T = target();
+  const idx = M.innings.length - 1;
+  const bat = M.teams[inn.bat];
+  let chase = "";
+  if (idx === 1 && T) {
+    const need = T - S.total, left = M.overs * 6 - S.legal;
+    if (need > 0 && !inn.closed) chase = `<div class="target">${esc(bat.name)} need ${need} run${need === 1 ? "" : "s"} from ${left} ball${left === 1 ? "" : "s"} · RRR ${rate(need, left)}</div>`;
+  }
+  const res = M.status === "done" ? `<div class="target">🏆 ${esc(M.result || resultText())}</div>` : "";
+  const prev = idx === 1 ? (() => { const A = computeInnings(M.innings[0]); return `<div class="muted" style="margin-bottom:6px">${esc(M.teams[M.innings[0].bat].name)} ${A.total}/${A.wkts} (${oversStr(A.legal)} ov)</div>`; })() : "";
+  const lastOver = S.overs[S.overs.length - 1];
+  const bP = M.teams[inn.bat].players, wP = M.teams[inn.bowl].players;
+  const crease = [inn.cur.s, inn.cur.ns].map((i, k) => {
+    if (i == null) return `<div class="p muted">${k ? "Non-striker" : "Striker"}: —</div>`;
+    const st = S.bat[i] || { r: 0, b: 0 };
+    return `<div class="p ${k === 0 ? "on" : ""}">${k === 0 ? "🏏 " : ""}<b>${esc(bP[i])}</b> ${st.r} (${st.b})</div>`;
+  }).join("");
+  const bw = inn.cur.b != null ? inn.cur.b : inn.lastBowler;
+  const bws = bw != null ? S.bowl[bw] : null;
+  return `
+  <div class="card">
+    ${prev}
+    <div class="score-hero">
+      <div><div class="muted">${esc(bat.name)} · ${idx === 0 ? "1st" : "2nd"} innings</div>
+      <div class="score-big">${S.total}/${S.wkts}</div></div>
+      <div class="score-sub">${oversStr(S.legal)} / ${M.overs} ov</div>
+    </div>
+    <div class="stats">
+      <span>CRR <b>${rate(S.total, S.legal)}</b></span>
+      <span>Extras <b>${S.extras}</b> <span class="muted">(wd ${S.ext.wd}, nb ${S.ext.nb}, b ${S.ext.b}, lb ${S.ext.lb})</span></span>
+      <span>Partnership <b>${S.pship.r}</b> <span class="muted">(${S.pship.b})</span></span>
+      ${idx === 0 && !inn.closed ? `<span class="muted">Projected <b>${Math.round(S.legal ? (S.total / S.legal) * M.overs * 6 : 0)}</b></span>` : ""}
+    </div>
+    ${chase}${res}
+    ${inn.closed && M.status !== "done" ? `<div class="target">Innings complete — ${esc(inn.endReason || "")}. Target ${T ?? S.total + 1}</div>` : ""}
+    <div style="margin-top:12px" class="crease">${crease}</div>
+    ${bws ? `<div class="muted" style="font-size:14px">⚾ <b style="color:var(--ink)">${esc(wP[bw])}</b> ${oversStr(bws.balls)}-${bws.m}-${bws.r}-${bws.w}</div>` : ""}
+    ${lastOver ? `<div style="margin-top:8px"><span class="muted" style="font-size:13px">Over ${lastOver.n + 1}:</span><div class="balls">${lastOver.balls.map((b) => `<span class="ball ${ballClass(b)}">${ballLabel(b)}</span>`).join("")}</div></div>` : ""}
+  </div>`;
+}
+
+function scorerCard() {
+  const inn = curInn();
+  if (M.status === "done") return `<div class="card"><div class="row"><b>Match complete.</b><span class="spacer"></span><button id="uUndo">↶ Undo last ball</button></div></div>`;
+  if (inn.closed) return `<div class="card"><div class="row"><b>Innings over.</b><span class="spacer"></span><button id="uUndo">↶ Undo</button>${M.innings.length === 1 ? `<button class="primary" id="uSecond">Start 2nd innings ▸</button>` : ""}</div></div>`;
+  const bP = M.teams[inn.bat].players, wP = M.teams[inn.bowl].players;
+  const S = computeInnings(inn);
+  const outSet = new Set(Object.entries(S.bat).filter(([, v]) => v.out && v.out.how !== "Retired").map(([k]) => +k));
+  const avail = bP.map((p, i) => i).filter((i) => !outSet.has(i) && i !== inn.cur.s && i !== inn.cur.ns && !(S.bat[i] && S.bat[i].out));
+  const needs = [];
+  if (inn.cur.s == null) needs.push(["s", inn.balls.length ? "New batter (striker end)" : "Opening striker", avail, bP]);
+  if (inn.cur.ns == null) needs.push(["ns", inn.balls.length ? "New batter (non-striker end)" : "Opening non-striker", avail.filter((i) => !needs.length || true), bP]);
+  if (inn.cur.b == null) needs.push(["b", inn.balls.length ? "Bowler for next over" : "Opening bowler", wP.map((p, i) => i).filter((i) => i !== inn.lastBowler), wP]);
+  if (needs.length) {
+    return `<div class="card"><h3>Select players</h3>
+      ${needs.map(([k, lbl, list, names]) => `<label>${lbl}</label><select data-need="${k}"><option value="">Choose…</option>${list.map((i) => `<option value="${i}">${esc(names[i])}${k === "b" && S.bowl[i] ? ` (${oversStr(S.bowl[i].balls)}-${S.bowl[i].r}-${S.bowl[i].w})` : ""}</option>`).join("")}</select>`).join("")}
+      <div class="row" style="margin-top:12px"><button id="uUndo">↶ Undo</button><span class="spacer"></span><button class="primary" id="needOk">Continue</button></div></div>`;
+  }
+  return `<div class="card">
+    <div class="row" style="margin-bottom:10px"><h3 style="margin:0">Score this ball</h3><span class="spacer"></span>
+      <button id="uSwap" title="Swap striker">⇄ Swap ends</button><button id="uBowler">Change bowler</button></div>
+    ${mod ? `<div class="target" style="margin:0 0 10px">${{ wd: "Wide", nb: "No ball", b: "Byes", lb: "Leg byes" }[mod]} selected — now tap runs ${mod === "wd" ? "(extra runs ran, 0 = just the wide)" : mod === "nb" ? "(off the bat)" : "(runs ran)"}</div>` : ""}
+    <div class="pad">
+      ${[0, 1, 2, 3, 4, 6].map((n) => `<button data-run="${n}">${n === 0 ? "•" : n}</button>`).join("")}
+      <button data-run="5" style="font-size:15px">5</button>
+      <button class="wk" id="uWk">Wicket</button>
+      ${["wd", "nb", "b", "lb"].map((m) => `<button class="mod ${mod === m ? "on" : ""}" data-mod="${m}">${{ wd: "Wide", nb: "No ball", b: "Bye", lb: "Leg bye" }[m]}</button>`).join("")}
+    </div>
+    <div class="row" style="margin-top:12px"><button id="uUndo">↶ Undo last ball</button><span class="spacer"></span><button class="danger" id="uEnd">End innings</button></div>
+  </div>`;
+}
+
+function battingTable(inn, S) {
+  const P = M.teams[inn.bat].players;
+  const rows = inn.order.map((i) => {
+    const b = S.bat[i] || { r: 0, b: 0, f: 0, s: 0 };
+    const at = !inn.closed && (i === inn.cur.s || i === inn.cur.ns);
+    return `<tr class="${at ? "atcrease" : ""}"><td>${esc(P[i])}${i === inn.cur.s && !inn.closed ? " *" : ""}<span class="how">${esc(howOut(b.out, M, inn))}</span></td><td><b>${b.r}</b></td><td>${b.b}</td><td>${b.f}</td><td>${b.s}</td><td>${b.b ? ((b.r * 100) / b.b).toFixed(1) : "-"}</td></tr>`;
+  }).join("");
+  const dnb = P.map((p, i) => i).filter((i) => !inn.order.includes(i)).map((i) => esc(P[i]));
+  return `<table><thead><tr><th>Batter</th><th>R</th><th>B</th><th>4s</th><th>6s</th><th>SR</th></tr></thead><tbody>${rows || `<tr><td colspan="6" class="muted">No batters yet</td></tr>`}
+    <tr><td>Extras <span class="how">wd ${S.ext.wd}, nb ${S.ext.nb}, b ${S.ext.b}, lb ${S.ext.lb}</span></td><td><b>${S.extras}</b></td><td colspan="4"></td></tr>
+    <tr><td><b>Total</b> <span class="how">${S.wkts} wkts, ${oversStr(S.legal)} ov, RR ${rate(S.total, S.legal)}</span></td><td><b>${S.total}</b></td><td colspan="4"></td></tr></tbody></table>
+    ${dnb.length && inn.order.length ? `<p class="muted" style="font-size:13px">Yet to bat: ${dnb.join(", ")}</p>` : ""}
+    ${S.fow.length ? `<p class="muted" style="font-size:13px"><b>Fall of wickets:</b> ${S.fow.map((f) => `${f.score}-${f.n} (${esc(P[f.out])}, ${f.over})`).join(", ")}</p>` : ""}`;
+}
+
+function bowlingTable(inn, S) {
+  const P = M.teams[inn.bowl].players;
+  const rows = S.bowlOrder.map((i) => { const b = S.bowl[i]; return `<tr class="${i === inn.cur.b && !inn.closed ? "atcrease" : ""}"><td>${esc(P[i])}</td><td>${oversStr(b.balls)}</td><td>${b.m}</td><td>${b.r}</td><td><b>${b.w}</b></td><td>${rate(b.r, b.balls)}</td><td>${b.dots}</td><td>${b.wd}</td><td>${b.nb}</td></tr>`; }).join("");
+  return `<table><thead><tr><th>Bowler</th><th>O</th><th>M</th><th>R</th><th>W</th><th>Econ</th><th>0s</th><th>Wd</th><th>Nb</th></tr></thead><tbody>${rows || `<tr><td colspan="9" class="muted">No overs bowled yet</td></tr>`}</tbody></table>`;
+}
+
+function oversList(inn, S) {
+  const P = M.teams[inn.bowl].players;
+  let cum = 0;
+  const items = S.overs.map((o) => { cum += o.runs; return { o, cum }; }).reverse();
+  return `<div class="overlist">${items.map(({ o, cum }) => `<div class="ov"><div class="n">Over ${o.n + 1}<br><span style="font-size:11px">${esc(P[o.bowler])}</span></div><div class="balls">${o.balls.map((b) => `<span class="ball ${ballClass(b)}" title="${esc(M.teams[inn.bat].players[b.s])}">${ballLabel(b)}</span>`).join("")}</div><div class="t">${o.runs} run${o.runs === 1 ? "" : "s"}${o.wk ? ", " + o.wk + "w" : ""}<br><span class="muted">${cum}</span></div></div>`).join("") || `<p class="muted">No balls bowled yet</p>`}</div>`;
+}
+
+function renderMatch() {
+  $("#matchInfo").textContent = `${M.title} · ${M.teams[0].name} v ${M.teams[1].name} · code ${MID}`;
+  document.title = M.title + " — Cricket Scorer";
+  if (M.status === "setup") return renderSetup();
+  const tabs = [["live", "Live"], ["card", "Scorecard"], ["overs", "Ball by ball"], ["teams", "Teams"]];
+  let body = "";
+  if (tab === "live") {
+    const inn = curInn(), S = computeInnings(inn);
+    body = heroCard() + (isScorer ? scorerCard() : "") +
+      `<div class="grid2"><div class="card"><h3>Batting</h3>${battingTable(inn, S)}</div><div class="card"><h3>Bowling</h3>${bowlingTable(inn, S)}</div></div>`;
+  } else if (tab === "card") {
+    body = (M.status === "done" ? `<div class="card target">🏆 ${esc(M.result || resultText())}</div>` : "") +
+      M.innings.map((inn, k) => { const S = computeInnings(inn); return `<div class="card"><h2>${esc(M.teams[inn.bat].name)} — ${k ? "2nd" : "1st"} innings <span class="muted" style="font-weight:400">${S.total}/${S.wkts} (${oversStr(S.legal)} ov)</span></h2>${battingTable(inn, S)}<h3 style="margin-top:16px">Bowling — ${esc(M.teams[inn.bowl].name)}</h3>${bowlingTable(inn, S)}</div>`; }).join("");
+  } else if (tab === "overs") {
+    body = M.innings.slice().reverse().map((inn) => { const S = computeInnings(inn); return `<div class="card"><h3>${esc(M.teams[inn.bat].name)} innings</h3>${oversList(inn, S)}</div>`; }).join("");
+  } else body = teamsCard();
+  const share = `${location.origin}/?m=${MID}`;
+  app.innerHTML = `
+    <div class="row" style="margin-bottom:12px">
+      <div class="tabs">${tabs.map(([k, l]) => `<button data-tab="${k}" class="${tab === k ? "active" : ""}">${l}</button>`).join("")}</div>
+      <span class="spacer"></span>
+      <button id="shareBtn" title="${esc(share)}">🔗 Share</button>
+      ${isScorer ? `<span class="badge">Scorer</span>` : `<button id="scoreBtn">Score</button>`}
+    </div>${body}`;
+  bindMatch(share);
+}
+
+function bindMatch(share) {
+  app.querySelectorAll("[data-tab]").forEach((b) => (b.onclick = () => { tab = b.dataset.tab; render(); }));
+  $("#shareBtn").onclick = async () => { try { await navigator.clipboard.writeText(share); toast("Link copied — share it with viewers"); } catch { prompt("Copy this link", share); } };
+  const sb = $("#scoreBtn"); if (sb) sb.onclick = askPin;
+  if (!isScorer) return;
+  app.querySelectorAll("[data-run]").forEach((b) => (b.onclick = () => pressRun(+b.dataset.run)));
+  app.querySelectorAll("[data-mod]").forEach((b) => (b.onclick = () => { mod = mod === b.dataset.mod ? "" : b.dataset.mod; render(); }));
+  const on = (id, fn) => { const el = $("#" + id); if (el) el.onclick = fn; };
+  on("uWk", wicketModal);
+  on("uUndo", undo);
+  on("uSecond", startSecond);
+  on("uEnd", endInningsManually);
+  on("uSwap", () => { const c = curInn().cur; [c.s, c.ns] = [c.ns, c.s]; commit(); });
+  on("uBowler", () => { const inn = curInn(); inn.cur.b = null; commit(); });
+  on("needOk", () => {
+    const inn = curInn(); const picks = {};
+    for (const sel of app.querySelectorAll("[data-need]")) { if (sel.value === "") return toast("Please choose all players"); picks[sel.dataset.need] = +sel.value; }
+    if (picks.s != null && picks.s === picks.ns) return toast("Striker and non-striker must differ");
+    for (const k of ["s", "ns"]) if (picks[k] != null) { inn.cur[k] = picks[k]; if (!inn.order.includes(picks[k])) inn.order.push(picks[k]); }
+    if (picks.b != null) inn.cur.b = picks.b;
+    commit();
+  });
+}
+
+function askPin() {
+  modal(`<h2>Scorer access</h2><p class="muted">Enter the scorer PIN for this match.</p><input id="pIn" inputmode="numeric" autofocus>
+    <div class="row" style="margin-top:12px"><button id="pCancel">Cancel</button><span class="spacer"></span><button class="primary" id="pOk">Unlock</button></div>`, (el) => {
+    $("#pCancel", el).onclick = closeModal;
+    const go = async () => {
+      const p = $("#pIn", el).value.trim();
+      const r = await fetch("/api/match/" + MID, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ pin: p }) }).then((r) => r.json()).catch(() => ({}));
+      if (!r.ok) return toast("Wrong PIN");
+      pin = p; setPin(MID, p); isScorer = true; closeModal(); render();
+    };
+    $("#pOk", el).onclick = go;
+    $("#pIn", el).onkeydown = (e) => e.key === "Enter" && go();
+  });
+}
+
+function render() {
+  if (!MID) return renderHome();
+  if (!M) { app.innerHTML = `<div class="card"><h2>Match ${esc(MID)}</h2><p class="muted">Loading… If this persists, the match code may not exist.</p><a href="/">← Home</a></div>`; return; }
+  renderMatch();
+}
+
+// ---------- boot ----------
+(async function boot() {
+  if (!MID) return render();
+  pin = getPin(MID);
+  if (pin) {
+    const r = await fetch("/api/match/" + MID, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ pin }) }).then((r) => r.json()).catch(() => ({}));
+    isScorer = !!r.ok && r.locked;
+  }
+  render();
+  connect();
+  if (M) addRecent(MID, M.title);
+})();
