@@ -6,6 +6,7 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 const app = $("#app");
 const params = new URLSearchParams(location.search);
 const MID = (params.get("m") || "").toUpperCase();
+const VIEW = params.get("view");
 
 let M = null;            // match data
 let isScorer = false;
@@ -278,12 +279,9 @@ function addBall(r, x = "", xr = 0, w = null) {
   const ball = { s, ns, b, r, x, xr, w, t: Date.now() };
   const before = computeInnings(inn);
   inn.balls.push(ball);
-  let ran = x === "wd" || x === "b" || x === "lb" ? xr : r;
-  let c = { s, ns, b };
-  if (ran % 2 === 1) [c.s, c.ns] = [c.ns, c.s];
-  if (w) { if (c.s === w.out) c.s = null; else if (c.ns === w.out) c.ns = null; }
   const S = computeInnings(inn);
-  if (isLegal(ball) && S.legal % 6 === 0) { [c.s, c.ns] = [c.ns, c.s]; inn.lastBowler = b; c.b = null; }
+  const c = creaseAfter(ball, S.legal);
+  if (c.b == null) inn.lastBowler = b;
   inn.cur = c;
   const end = inningsOver(inn, S);
   if (end) { inn.closed = true; inn.endReason = end; finishCheck(); }
@@ -589,16 +587,18 @@ function bowlingTable(inn, S) {
 
 function oversList(inn, S) {
   const P = M.teams[inn.bowl].players;
+  const ii = M.innings.indexOf(inn);
+  const pos = new Map(inn.balls.map((b, i) => [b, i]));
   let cum = 0;
   const items = S.overs.map((o) => { cum += o.runs; return { o, cum }; }).reverse();
-  return `<div class="overlist">${items.map(({ o, cum }) => `<div class="ov"><div class="n">Over ${o.n + 1}<br><span style="font-size:11px">${esc(P[o.bowler])}</span></div><div class="balls">${o.balls.map((b) => `<span class="ball ${ballClass(b)}" title="${esc(M.teams[inn.bat].players[b.s])}">${ballLabel(b)}</span>`).join("")}</div><div class="t">${o.runs} run${o.runs === 1 ? "" : "s"}${o.wk ? ", " + o.wk + "w" : ""}<br><span class="muted">${cum}</span></div></div>`).join("") || `<p class="muted">No balls bowled yet</p>`}</div>`;
+  return `<div class="overlist">${items.map(({ o, cum }) => `<div class="ov"><div class="n">Over ${o.n + 1}<br><span style="font-size:11px">${esc(P[o.bowler])}</span></div><div class="balls">${o.balls.map((b) => isScorer ? `<button class="ball ${ballClass(b)}${b.edited ? " edited" : ""}" data-edit="${ii}:${pos.get(b)}" title="Edit — ${esc(M.teams[inn.bat].players[b.s])}">${ballLabel(b)}</button>` : `<span class="ball ${ballClass(b)}" title="${esc(M.teams[inn.bat].players[b.s])}">${ballLabel(b)}</span>`).join("")}</div><div class="t">${o.runs} run${o.runs === 1 ? "" : "s"}${o.wk ? ", " + o.wk + "w" : ""}<br><span class="muted">${cum}</span></div></div>`).join("") || `<p class="muted">No balls bowled yet</p>`}</div>`;
 }
 
 function renderMatch() {
   $("#matchInfo").textContent = `${M.title} · ${M.teams[0].name} v ${M.teams[1].name} · code ${MID}`;
   document.title = M.title + " — Cricket Scorer";
   if (M.status === "setup") return renderSetup();
-  const tabs = [["live", "Live"], ["card", "Scorecard"], ["overs", "Ball by ball"], ["teams", "Teams"]];
+  const tabs = [["live", "Live"], ["card", "Scorecard"], ["overs", "Ball by ball"], ["charts", "Charts"], ["teams", "Teams"]];
   let body = "";
   if (tab === "live") {
     const inn = curInn(), S = computeInnings(inn);
@@ -607,14 +607,17 @@ function renderMatch() {
   } else if (tab === "card") {
     body = (M.status === "done" ? `<div class="card target">🏆 ${esc(M.result || resultText())}</div>` : "") +
       M.innings.map((inn, k) => { const S = computeInnings(inn); return `<div class="card"><h2>${esc(M.teams[inn.bat].name)} — ${k ? "2nd" : "1st"} innings <span class="muted" style="font-weight:400">${S.total}/${S.wkts} (${oversStr(S.legal)} ov)</span></h2>${battingTable(inn, S)}<h3 style="margin-top:16px">Bowling — ${esc(M.teams[inn.bowl].name)}</h3>${bowlingTable(inn, S)}</div>`; }).join("");
+  } else if (tab === "charts") {
+    body = chartsTab();
   } else if (tab === "overs") {
-    body = M.innings.slice().reverse().map((inn) => { const S = computeInnings(inn); return `<div class="card"><h3>${esc(M.teams[inn.bat].name)} innings</h3>${oversList(inn, S)}</div>`; }).join("");
+    body = (isScorer ? `<p class="muted" style="margin:0 0 10px">✏️ Tap any ball to correct it.</p>` : "") + M.innings.slice().reverse().map((inn) => { const S = computeInnings(inn); return `<div class="card"><h3>${esc(M.teams[inn.bat].name)} innings</h3>${oversList(inn, S)}</div>`; }).join("");
   } else body = teamsCard();
   const share = `${location.origin}/?m=${MID}`;
   app.innerHTML = `
     <div class="row" style="margin-bottom:12px">
       <div class="tabs">${tabs.map(([k, l]) => `<button data-tab="${k}" class="${tab === k ? "active" : ""}">${l}</button>`).join("")}</div>
       <span class="spacer"></span>
+      <a class="btn" href="/?m=${esc(MID)}&view=tv" target="_blank" rel="noopener" title="Big-screen scoreboard for a TV or projector">📺 Big screen</a>
       <button id="alertBtn">${alertPrefs() ? "🔔 On" : "🔔 Alerts"}</button>
       <button id="shareBtn" title="${esc(share)}">🔗 Share</button>
       ${isScorer ? `<span class="badge">Scorer</span>` : `<button id="scoreBtn">Score</button>`}
@@ -627,7 +630,9 @@ function bindMatch(share) {
   $("#shareBtn").onclick = async () => { try { await navigator.clipboard.writeText(share); toast("Link copied — share it with viewers"); } catch { prompt("Copy this link", share); } };
   const sb = $("#scoreBtn"); if (sb) sb.onclick = askPin;
   $("#alertBtn").onclick = alertsModal;
+  bindCharts(app);
   if (!isScorer) return;
+  app.querySelectorAll("[data-edit]").forEach((b) => (b.onclick = () => { const [i, j] = b.dataset.edit.split(":").map(Number); editBallModal(i, j); }));
   app.querySelectorAll("[data-run]").forEach((b) => (b.onclick = () => pressRun(+b.dataset.run)));
   app.querySelectorAll("[data-mod]").forEach((b) => (b.onclick = () => { mod = mod === b.dataset.mod ? "" : b.dataset.mod; render(); }));
   const on = (id, fn) => { const el = $("#" + id); if (el) el.onclick = fn; };
@@ -664,6 +669,7 @@ function askPin() {
 
 function render() {
   if (!MID) return renderHome();
+  if (VIEW === "tv") return renderTV();
   if (!M) { app.innerHTML = `<div class="card"><h2>Match ${esc(MID)}</h2><p class="muted">Loading… If this persists, the match code may not exist.</p><a href="/">← Home</a></div>`; return; }
   renderMatch();
 }

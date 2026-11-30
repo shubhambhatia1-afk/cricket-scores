@@ -11,6 +11,9 @@ Runs entirely on Cloudflare (Workers + Durable Objects), free-tier friendly. No 
 - Full scorecard: batting (R, B, 4s, 6s, SR, dismissal), extras breakdown, fall of wickets, bowling (O-M-R-W, economy, dots, wides, no-balls)
 - Ball-by-ball over history for each innings
 - Undo last ball, swap ends, change bowler, end innings, automatic result
+- **Edit any ball**: in *Ball by ball*, the scorer taps any delivery to change runs, extras, wicket, batter or bowler — or delete it. All stats, overs, target and result recalculate.
+- **Charts**: worm (cumulative runs vs overs, with wickets and target line), Manhattan (runs per over, wickets marked), scoring breakdown — all with hover/tap tooltips and a table view
+- **📺 Big-screen mode** (`/?m=CODE&view=tv`): a high-contrast scoreboard for a TV or projector — huge score, run rates, batters, bowler, this over, recent overs, last wicket and a live worm chart. Full-screen button keeps the screen awake.
 - **Live sync**: every viewer's page updates instantly over WebSockets
 - Scorer PIN: anyone with the link can watch; only someone with the PIN can score
 - **Push notifications** (iPhone, Android, desktop): end of every over, wickets, 50s/100s, end of innings & result — even with the app closed. Each viewer picks which alerts they want.
@@ -55,5 +58,6 @@ npm run dev   # http://localhost:8787
   checks the scorer PIN (stored hashed), and broadcasts each update to all connected WebSocket clients.
 - `src/webpush.js` – dependency-free Web Push (VAPID + aes128gcm encryption) using Web Crypto. Notifications are queued and sent
   in batches via Durable Object alarms, so the free plan's 50-subrequest limit doesn't cap the number of subscribers.
+- `public/features.js` – charts (hand-built SVG), big-screen mode and the ball editor.
 - `public/sw.js` – service worker that displays notifications and opens the match when tapped.
 - All stats (run rates, figures, extras, FoW) are derived on the client from the ball-by-ball log, so undo is exact.
