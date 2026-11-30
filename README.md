@@ -13,12 +13,20 @@ Runs entirely on Cloudflare (Workers + Durable Objects), free-tier friendly. No 
 - Undo last ball, swap ends, change bowler, end innings, automatic result
 - **Live sync**: every viewer's page updates instantly over WebSockets
 - Scorer PIN: anyone with the link can watch; only someone with the PIN can score
+- **Push notifications** (iPhone, Android, desktop): end of every over, wickets, 50s/100s, end of innings & result — even with the app closed. Each viewer picks which alerts they want.
 
 ## How to use
 1. Open the site → **New match** → enter a title and a scorer PIN → *Create match*.
 2. Enter teams and players → *Start match* → choose openers and opening bowler.
 3. Tap runs for each ball. For extras, tap **Wide / No ball / Bye / Leg bye** first, then the runs.
 4. Tap **🔗 Share** to copy the link for viewers. Your colleague can tap **Score** on any device and enter the PIN to take over scoring.
+
+## Turning on alerts
+**iPhone / iPad** (iOS 16.4+): open the match link in Safari → Share → **Add to Home Screen** → open *Cricket* from the home screen → tap **🔔 Alerts** → allow. (Apple only allows web notifications from home-screen apps; the app shows these steps automatically.)
+
+**Android / desktop**: open the match link → **🔔 Alerts** → allow.
+
+A test notification is sent straight away so you know it's working. No setup is needed on Cloudflare — the push signing keys are generated and stored automatically on first use.
 
 ## Deploy to Cloudflare
 
@@ -45,4 +53,7 @@ npm run dev   # http://localhost:8787
 - `public/` – static front end (`index.html`, `style.css`, `app.js`) served by Workers Static Assets
 - `src/worker.js` – routes `/api/match/:id` to a Durable Object per match. The DO stores the match JSON,
   checks the scorer PIN (stored hashed), and broadcasts each update to all connected WebSocket clients.
+- `src/webpush.js` – dependency-free Web Push (VAPID + aes128gcm encryption) using Web Crypto. Notifications are queued and sent
+  in batches via Durable Object alarms, so the free plan's 50-subrequest limit doesn't cap the number of subscribers.
+- `public/sw.js` – service worker that displays notifications and opens the match when tapped.
 - All stats (run rates, figures, extras, FoW) are derived on the client from the ball-by-ball log, so undo is exact.

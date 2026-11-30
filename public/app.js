@@ -14,6 +14,7 @@ let tab = "live";
 let mod = "";            // pending extra modifier: wd | nb | b | lb
 let saving = 0;
 let ws = null;
+let pendingNotify = null; // notifications to send with the next save
 
 // ---------- utils ----------
 function toast(msg) {
@@ -142,8 +143,9 @@ function resultText() {
 async function save() {
   if (!isScorer) return;
   saving++;
+  const notify = pendingNotify; pendingNotify = null;
   try {
-    const res = await fetch("/api/match/" + MID, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ pin, data: M }) });
+    const res = await fetch("/api/match/" + MID, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ pin, data: M, notify }) });
     if (!res.ok) { const j = await res.json().catch(() => ({})); toast(j.error || "Save failed"); }
   } catch { toast("Offline — will retry on next change"); }
   finally { saving--; }
@@ -274,6 +276,7 @@ function addBall(r, x = "", xr = 0, w = null) {
   const inn = curInn();
   const { s, ns, b } = inn.cur;
   const ball = { s, ns, b, r, x, xr, w, t: Date.now() };
+  const before = computeInnings(inn);
   inn.balls.push(ball);
   let ran = x === "wd" || x === "b" || x === "lb" ? xr : r;
   let c = { s, ns, b };
@@ -284,6 +287,7 @@ function addBall(r, x = "", xr = 0, w = null) {
   inn.cur = c;
   const end = inningsOver(inn, S);
   if (end) { inn.closed = true; inn.endReason = end; finishCheck(); }
+  pendingNotify = buildNotes(inn, ball, before, S, end);
   mod = "";
   commit();
 }
@@ -315,8 +319,11 @@ function startSecond() {
 
 function endInningsManually() {
   if (!confirm("End this innings now?")) return;
-  curInn().closed = true; curInn().endReason = "Declared / ended";
-  finishCheck(); commit();
+  const inn = curInn(), S = computeInnings(inn);
+  inn.closed = true; inn.endReason = "Declared / ended";
+  finishCheck();
+  pendingNotify = buildNotes(inn, null, S, S, inn.endReason);
+  commit();
 }
 
 function wicketModal() {
@@ -361,6 +368,124 @@ function pressRun(n) {
   else if (mod === "nb") addBall(n, "nb", 0);
   else if (mod === "b" || mod === "lb") { if (n === 0) return toast("Byes need at least 1 run"); addBall(0, mod, n); }
   else addBall(n);
+}
+
+// ---------- push notification content ----------
+function buildNotes(inn, ball, before, S, end) {
+  const idx = M.innings.indexOf(inn);
+  const bat = M.teams[inn.bat], bP = bat.players, wP = M.teams[inn.bowl].players;
+  const url = `/?m=${MID}`;
+  const score = `${bat.name} ${S.total}/${S.wkts} (${oversStr(S.legal)} ov)`;
+  const batters = [inn.cur.s, inn.cur.ns].filter((i) => i != null).map((i) => `${bP[i]} ${S.bat[i]?.r ?? 0}(${S.bat[i]?.b ?? 0})`).join(", ");
+  let chase = "";
+  if (idx === 1 && !end) { const need = target() - S.total, left = M.overs * 6 - S.legal; chase = `Need ${need} from ${left} ball${left === 1 ? "" : "s"} (RRR ${rate(need, left)}).`; }
+  const notes = [];
+  if (end) {
+    if (M.status === "done") {
+      const A = computeInnings(M.innings[0]);
+      notes.push({ type: "innings", title: `🏆 ${M.result || resultText()}`, body: `${M.teams[M.innings[0].bat].name} ${A.total}/${A.wkts} · ${score}`, url });
+    } else {
+      notes.push({ type: "innings", title: `Innings over: ${score}`, body: `${end}. ${M.teams[inn.bowl].name} need ${S.total + 1} to win.`, url });
+    }
+  }
+  if (!ball) return notes;
+  const overDone = isLegal(ball) && S.legal % 6 === 0 && !end;
+  const over = S.overs[S.overs.length - 1];
+  const overLine = overDone ? ` End of over ${over.n + 1}: ${over.runs} off it.` : "";
+  if (ball.w) {
+    const o = S.bat[ball.w.out] || { r: 0, b: 0 };
+    notes.push({ type: "wicket", title: `☝️ WICKET! ${bP[ball.w.out]} ${o.r}(${o.b})`, body: `${howOut(ball.w, M, inn)}. ${score}.${overLine} ${chase}`.trim(), url });
+  }
+  for (const m of [100, 50]) {
+    const b0 = before.bat[ball.s]?.r ?? 0, b1 = S.bat[ball.s]?.r ?? 0;
+    if (b0 < m && b1 >= m) { notes.push({ type: "milestone", title: `🎉 ${m === 100 ? "HUNDRED" : "FIFTY"} for ${bP[ball.s]}!`, body: `${b1} off ${S.bat[ball.s].b} balls. ${score}.`, url }); break; }
+  }
+  if (overDone) {
+    const bw = S.bowl[over.bowler];
+    notes.push({ type: "over", title: `End of over ${over.n + 1}: ${bat.name} ${S.total}/${S.wkts}`,
+      body: `${over.runs} run${over.runs === 1 ? "" : "s"}${over.wk ? `, ${over.wk} wkt` : ""} off the over (${wP[over.bowler]} ${oversStr(bw.balls)}-${bw.m}-${bw.r}-${bw.w}). CRR ${rate(S.total, S.legal)}. ${batters}. ${chase}`.trim(), url });
+  }
+  return notes;
+}
+
+// ---------- alerts (Web Push) ----------
+const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+const isStandalone = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+const pushSupported = () => "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+function b64uToBytes(str) { const s = str.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((str.length + 3) % 4); return Uint8Array.from(atob(s), (c) => c.charCodeAt(0)); }
+function alertPrefs() { try { return JSON.parse(localStorage.getItem("alerts_" + MID) || "null"); } catch { return null; } }
+function setAlertPrefs(p) { try { p ? localStorage.setItem("alerts_" + MID, JSON.stringify(p)) : localStorage.removeItem("alerts_" + MID); } catch {} }
+
+async function currentSub() {
+  if (!pushSupported()) return null;
+  const reg = await navigator.serviceWorker.getRegistration();
+  return reg ? reg.pushManager.getSubscription() : null;
+}
+
+async function alertsModal() {
+  if (!pushSupported()) {
+    if (isIOS && !isStandalone()) {
+      return modal(`<h2>🔔 Get alerts on your iPhone</h2>
+        <p>iPhones only allow notifications from apps on the home screen. It takes 10 seconds:</p>
+        <ol style="padding-left:20px;line-height:1.8">
+          <li>Tap the <b>Share</b> button <span style="font-size:18px">⎋</span> (square with an arrow) in Safari</li>
+          <li>Scroll down and tap <b>Add to Home Screen</b>, then <b>Add</b></li>
+          <li>Open <b>Cricket</b> from your home screen</li>
+          <li>Tap <b>🔔 Alerts</b> again and allow notifications</li>
+        </ol>
+        <p class="muted" style="font-size:13px">Needs iOS 16.4 or later.</p>
+        <div class="row"><span class="spacer"></span><button class="primary" id="aClose">Got it</button></div>`, (el) => ($("#aClose", el).onclick = closeModal));
+    }
+    return modal(`<h2>Notifications not available</h2><p class="muted">This browser doesn't support push notifications. Try Chrome, Edge, Firefox or Safari.</p><div class="row"><span class="spacer"></span><button id="aClose">Close</button></div>`, (el) => ($("#aClose", el).onclick = closeModal));
+  }
+  const sub = await currentSub();
+  const saved = sub && alertPrefs();
+  const prefs = saved || { over: true, wicket: true, milestone: true, innings: true };
+  const labels = { over: "End of every over", wicket: "Wickets", milestone: "50s and 100s", innings: "End of innings & result" };
+  const denied = Notification.permission === "denied";
+  modal(`<h2>🔔 Match alerts</h2>
+    <p class="muted">Get a notification on this device as the match happens, even when the app is closed.</p>
+    ${Object.entries(labels).map(([k, l]) => `<label style="display:flex;gap:10px;align-items:center;color:var(--ink);font-size:15px;margin:10px 0"><input type="checkbox" data-pref="${k}" ${prefs[k] ? "checked" : ""} style="width:20px;height:20px">${l}</label>`).join("")}
+    ${denied ? `<p style="color:var(--red);font-size:14px">Notifications are blocked for this site. Enable them in your device/browser settings, then try again.</p>` : ""}
+    <div class="row" style="margin-top:14px">
+      ${saved ? `<button class="danger" id="aOff">Turn off</button><button id="aTest">Send test</button>` : `<button id="aCancel">Cancel</button>`}
+      <span class="spacer"></span>
+      <button class="primary" id="aOn" ${denied ? "disabled" : ""}>${saved ? "Save" : "Turn on alerts"}</button>
+    </div>`, (el) => {
+    const readPrefs = () => Object.fromEntries([...el.querySelectorAll("[data-pref]")].map((c) => [c.dataset.pref, c.checked]));
+    const c = $("#aCancel", el); if (c) c.onclick = closeModal;
+    $("#aOn", el).onclick = async () => {
+      try {
+        const perm = await Notification.requestPermission();
+        if (perm !== "granted") return toast("Notifications weren't allowed");
+        const reg = (await navigator.serviceWorker.getRegistration()) || (await navigator.serviceWorker.register("/sw.js"));
+        await navigator.serviceWorker.ready;
+        let s = await reg.pushManager.getSubscription();
+        if (!s) {
+          const { pub } = await fetch("/api/vapid").then((r) => r.json());
+          s = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64uToBytes(pub) });
+        }
+        const p = readPrefs();
+        const res = await fetch(`/api/match/${MID}/subscribe`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ subscription: s.toJSON(), prefs: p }) });
+        if (!res.ok) throw new Error("subscribe failed");
+        setAlertPrefs(p); closeModal(); render();
+        toast(saved ? "Alert settings saved" : "Alerts on — sending a test…");
+        if (!saved) fetch(`/api/match/${MID}/test`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ endpoint: s.endpoint }) });
+      } catch (e) { console.error(e); toast("Couldn't turn on alerts: " + (e.message || e)); }
+    };
+    const off = $("#aOff", el);
+    if (off) off.onclick = async () => {
+      const s = await currentSub();
+      if (s) await fetch(`/api/match/${MID}/subscribe`, { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ endpoint: s.endpoint }) });
+      setAlertPrefs(null); closeModal(); render(); toast("Alerts off for this match");
+    };
+    const t = $("#aTest", el);
+    if (t) t.onclick = async () => {
+      const s = await currentSub(); if (!s) return toast("Not subscribed");
+      await fetch(`/api/match/${MID}/test`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ endpoint: s.endpoint }) });
+      toast("Test sent");
+    };
+  });
 }
 
 // ---------- rendering ----------
@@ -490,6 +615,7 @@ function renderMatch() {
     <div class="row" style="margin-bottom:12px">
       <div class="tabs">${tabs.map(([k, l]) => `<button data-tab="${k}" class="${tab === k ? "active" : ""}">${l}</button>`).join("")}</div>
       <span class="spacer"></span>
+      <button id="alertBtn">${alertPrefs() ? "🔔 On" : "🔔 Alerts"}</button>
       <button id="shareBtn" title="${esc(share)}">🔗 Share</button>
       ${isScorer ? `<span class="badge">Scorer</span>` : `<button id="scoreBtn">Score</button>`}
     </div>${body}`;
@@ -500,6 +626,7 @@ function bindMatch(share) {
   app.querySelectorAll("[data-tab]").forEach((b) => (b.onclick = () => { tab = b.dataset.tab; render(); }));
   $("#shareBtn").onclick = async () => { try { await navigator.clipboard.writeText(share); toast("Link copied — share it with viewers"); } catch { prompt("Copy this link", share); } };
   const sb = $("#scoreBtn"); if (sb) sb.onclick = askPin;
+  $("#alertBtn").onclick = alertsModal;
   if (!isScorer) return;
   app.querySelectorAll("[data-run]").forEach((b) => (b.onclick = () => pressRun(+b.dataset.run)));
   app.querySelectorAll("[data-mod]").forEach((b) => (b.onclick = () => { mod = mod === b.dataset.mod ? "" : b.dataset.mod; render(); }));
@@ -543,6 +670,7 @@ function render() {
 
 // ---------- boot ----------
 (async function boot() {
+  if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
   if (!MID) return render();
   pin = getPin(MID);
   if (pin) {
