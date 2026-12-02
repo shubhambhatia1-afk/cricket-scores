@@ -224,3 +224,20 @@ body.tv{--bg:#0c1230;--card:#131b40;--line:#26306a;--chip:#1c2552;--muted:#a3abd
 .tv-title small{display:block;font-size:.5em;font-weight:500;color:var(--muted)}
 .tv-banner{background:var(--brand-2);color:var(--brand-2-ink)}
 body.tv .ball.b4{background:#5b70d6;border-color:#5b70d6}
+
+/* ---------- QR codes ---------- */
+.qr-card{display:flex;gap:16px;align-items:center}
+.qr-mini{width:110px;flex:none;background:#fff;border-radius:8px;padding:4px}
+.qr-mini svg,.poster-qr svg,.tv-qr svg{display:block;width:100%;height:auto}
+.tv-qr{display:flex;align-items:center;gap:10px;color:var(--muted);font-size:clamp(11px,1vw,15px);line-height:1.3}
+.tv-qr svg{width:clamp(70px,8vh,120px);background:#fff;border-radius:8px;padding:3px}
+body.poster{background:#fff;color:#111}
+body.poster .topbar{display:none}
+.poster-card{max-width:620px;margin:0 auto;text-align:center;padding:24px 16px;border-top:10px solid var(--brand);border-bottom:10px solid var(--brand-2)}
+.poster-logo{width:150px;height:auto}
+.poster-card h1{font-size:40px;color:var(--brand);margin:8px 0 0}
+.poster-what{font-size:20px;margin:4px 0 16px;color:#333}
+.poster-qr{width:min(420px,80vw);margin:0 auto}
+.poster-cta{font-size:24px;font-weight:700;margin:12px 0 4px}
+.poster-url{font-size:18px;color:#444;word-break:break-all;margin:0}
+@media print{.no-print{display:none!important}.poster-card{border-width:14px}main{padding:0}}

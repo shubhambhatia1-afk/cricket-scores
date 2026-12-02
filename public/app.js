@@ -223,7 +223,7 @@ function renderHome() {
       ${r.length ? `<h3 style="margin-top:18px">Opened on this device</h3><div class="list">${r.map((x) => `<a href="/?m=${esc(x.id)}">${esc(x.title || "Match")} <span class="badge">${esc(x.id)}</span></a>`).join("")}</div>` : ""}
     </div>
   </div></details>
-  <p class="muted" style="text-align:center;font-size:13px">Share this page with parents: <a href="/">${esc(location.host)}</a> — every match appears here automatically.</p>`;
+  <div class="card qr-card"><div class="qr-mini">${qrSvg(location.origin + "/")}</div><div><h3>Share with parents</h3><p class="muted" style="margin:0 0 10px">Every match appears at <b>${esc(location.host)}</b> automatically. Scan, print or download the QR code.</p><a class="btn" href="/?view=qr">🖨 Printable QR poster</a></div></div>`;
   loadHub(); $("#hubRefresh").onclick = loadHub;
   $("#nGo").onclick = async () => {
     const title = $("#nTitle").value.trim() || "Cricket match";
@@ -697,7 +697,7 @@ function shareModal(share) {
   const row = (label, val, id) => `<label>${label}</label><div class="copyrow"><input readonly id="${id}" value="${esc(val)}"><button data-copy="${id}">Copy</button></div>`;
   modal(`<h2>Share with parents</h2>
     ${row("Link to this match", share, "shLink")}
-    <div class="row" style="margin-top:10px"><a class="btn fb" href="${fb}" target="_blank" rel="noopener">Share on Facebook</a>${navigator.share ? `<button id="shNative">More…</button>` : ""}</div>
+    <div class="row" style="margin-top:10px"><a class="btn fb" href="${fb}" target="_blank" rel="noopener">Share on Facebook</a><a class="btn" href="/?m=${MID}&view=qr" target="_blank" rel="noopener">QR code</a>${navigator.share ? `<button id="shNative">More…</button>` : ""}</div>
     ${row("Link to all matches (good for the school website)", home, "shHome")}
     <h3 style="margin-top:16px">Embed on the school website</h3>
     <p class="muted" style="font-size:13px;margin:0">Paste into the website's HTML / embed block. It updates live.</p>
@@ -753,7 +753,8 @@ function askPin() {
 }
 
 function render() {
-  if (!MID) return renderHome();
+  if (!MID) return VIEW === "qr" ? renderQrPoster() : renderHome();
+  if (VIEW === "qr") return renderQrPoster();
   if (VIEW === "tv") return renderTV();
   if (VIEW === "embed") return renderEmbed();
   if (!M) { app.innerHTML = `<div class="card"><h2>Match ${esc(MID)}</h2><p class="muted">Loading… If this persists, the match code may not exist.</p><a href="/">← Home</a></div>`; return; }

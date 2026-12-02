@@ -2,6 +2,38 @@
 // Loaded before app.js; functions here use app.js globals only when called.
 "use strict";
 
+// ======================= QR CODES =======================
+function qrSvg(text) {
+  if (typeof qrcode !== "function") return "";
+  const q = qrcode(0, "M"); q.addData(text); q.make();
+  return q.createSvgTag({ cellSize: 4, margin: 2, scalable: true });
+}
+function qrPngDataUrl(text, px = 1024) {
+  const q = qrcode(0, "M"); q.addData(text); q.make();
+  const n = q.getModuleCount(), m = 4, cell = Math.floor(px / (n + m * 2));
+  const c = document.createElement("canvas"); c.width = c.height = cell * (n + m * 2);
+  const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height); g.fillStyle = "#000";
+  for (let r = 0; r < n; r++) for (let k = 0; k < n; k++) if (q.isDark(r, k)) g.fillRect((k + m) * cell, (r + m) * cell, cell, cell);
+  return c.toDataURL("image/png");
+}
+/** Printable poster: /?view=qr (whole site) or /?m=CODE&view=qr (one match) */
+function renderQrPoster() {
+  document.body.classList.add("poster");
+  const url = MID ? `${location.origin}/?m=${MID}` : `${location.origin}/`;
+  const what = MID && M ? M.title : "Live cricket scores";
+  app.innerHTML = `<div class="poster-card">
+    ${BR.logo ? `<img class="poster-logo" src="${esc(BR.logo)}" alt="${esc(BR.schoolName)} logo">` : ""}
+    <h1>${esc(BR.appName)}</h1>
+    <p class="poster-what">${esc(what)}</p>
+    <div class="poster-qr">${qrSvg(url)}</div>
+    <p class="poster-cta">Scan to follow live on your phone</p>
+    <p class="poster-url">${esc(url.replace(/^https?:\/\//, ""))}</p>
+    <div class="row no-print" style="justify-content:center;margin-top:16px"><button class="primary" id="qrPrint">🖨 Print</button><a class="btn" id="qrDl" download="melonba-cricket-qr.png">⬇ Download QR (PNG)</a><a class="btn" href="${esc(url)}">Back</a></div>
+  </div>`;
+  $("#qrPrint").onclick = () => print();
+  $("#qrDl").href = qrPngDataUrl(url);
+}
+
 // ======================= CHARTS =======================
 const CHART_DATA = {}; // id -> data used by hover handlers
 
@@ -214,6 +246,7 @@ function renderTV() {
     <div class="tv-head">
       ${BR.logo ? `<img class="tv-logo" src="${esc(BR.logo)}" alt="">` : ""}
       <div class="tv-title">${esc(M.title)}<small>${esc(BR.schoolName)}</small></div>
+      <div class="tv-qr" title="Scan to follow on your phone">${qrSvg(`${location.origin}/?m=${MID}`)}<span>Scan to follow<br>on your phone</span></div>
       <div class="tv-actions"><button id="fsBtn" title="Full screen">⛶ Full screen</button><a href="/?m=${esc(MID)}">Exit</a></div>
     </div>
     <div class="tv-main">
