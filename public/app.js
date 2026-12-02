@@ -16,6 +16,15 @@ let mod = "";            // pending extra modifier: wd | nb | b | lb
 let saving = 0;
 let ws = null;
 let pendingNotify = null; // notifications to send with the next save
+const BR = Object.assign({ appName: "Cricket Scorer", schoolName: "", tagline: "", logo: "", motto: "", shortenSurnamesByDefault: true }, window.BRAND || {});
+(function applyBrand() {
+  if (BR.logo) { const l = $("#brandLogo"); l.src = BR.logo; l.hidden = false; $("#brandName").textContent = BR.appName; }
+  else $("#brandName").textContent = "🏏 " + BR.appName;
+  if (VIEW === "embed") document.body.classList.add("embed");
+})();
+/** "Sam Jones" -> "Sam J." (keeps single names and already-short names as they are) */
+function shortName(n) { const p = n.trim().split(/\s+/); return p.length < 2 ? n.trim() : `${p.slice(0, -1).join(" ")} ${p[p.length - 1][0].toUpperCase()}.`; }
+function timeAgo(t) { const s = (Date.now() - t) / 1000; if (s < 90) return "just now"; if (s < 3600) return Math.round(s / 60) + " min ago"; if (s < 86400) return Math.round(s / 3600) + " h ago"; return new Date(t).toLocaleDateString(undefined, { day: "numeric", month: "short" }); }
 
 // ---------- utils ----------
 function toast(msg) {
@@ -172,12 +181,34 @@ function connect() {
 }
 
 // ---------- home ----------
+function hubItem(x) {
+  const badge = x.status === "live" ? `<span class="pill live">● LIVE</span>` : x.status === "result" ? `<span class="pill">Result</span>` : `<span class="pill soon">Upcoming</span>`;
+  return `<a class="hub-item" href="/?m=${esc(x.id)}" ${VIEW === "embed" ? 'target="_blank" rel="noopener"' : ""}>
+    <div class="hub-top">${badge}<span class="hub-title">${esc(x.title)}</span><span class="muted hub-time">${timeAgo(x.updatedAt)}</span></div>
+    <div class="hub-line">${esc(x.line || "")}</div></a>`;
+}
+async function loadHub() {
+  const el = $("#hubList"); if (!el) return;
+  try {
+    const { matches } = await fetch("/api/matches").then((r) => r.json());
+    el.innerHTML = matches.length ? matches.map(hubItem).join("") : `<p class="muted">No matches yet. Check back on match day!</p>`;
+  } catch { el.innerHTML = `<p class="muted">Couldn't load matches — check your connection.</p>`; }
+}
 function renderHome() {
   $("#matchInfo").textContent = "";
   $("#sync").classList.add("hidden");
   const r = recent();
+  const list = `<div class="card"><div class="row" style="margin-bottom:6px"><h2 style="margin:0">Live &amp; recent matches</h2><span class="spacer"></span><button id="hubRefresh" title="Refresh">↻</button></div><div id="hubList" class="hub"><p class="muted">Loading…</p></div></div>`;
+  clearInterval(renderHome._t); renderHome._t = setInterval(loadHub, 20000);
+  if (VIEW === "embed") { app.innerHTML = list; loadHub(); $("#hubRefresh").onclick = loadHub; return; }
   app.innerHTML = `
-  <div class="grid2">
+  <div class="hero">
+    ${BR.logo ? `<img src="${esc(BR.logo)}" alt="${esc(BR.schoolName)} logo">` : ""}
+    <div><h1>${esc(BR.appName)}</h1><p>${esc(BR.tagline)}</p>${BR.motto ? `<span class="motto">${esc(BR.motto)}</span>` : ""}</div>
+  </div>
+  ${list}
+  <details class="card scorer-tools"><summary><b>Scorers:</b> start or open a match</summary>
+  <div class="grid2" style="margin-top:12px">
     <div class="card">
       <h2>New match</h2>
       <p class="muted">Create a match, set a scorer PIN, then share the link. Anyone with the link can watch live; only someone with the PIN can score.</p>
@@ -189,9 +220,11 @@ function renderHome() {
       <h2>Open a match</h2>
       <label>Match code</label><input id="jCode" placeholder="6-letter code" style="text-transform:uppercase">
       <div class="row" style="margin-top:12px"><button id="jGo">Open</button></div>
-      ${r.length ? `<h3 style="margin-top:18px">Recent</h3><div class="list">${r.map((x) => `<a href="/?m=${esc(x.id)}">${esc(x.title || "Match")} <span class="badge">${esc(x.id)}</span></a>`).join("")}</div>` : ""}
+      ${r.length ? `<h3 style="margin-top:18px">Opened on this device</h3><div class="list">${r.map((x) => `<a href="/?m=${esc(x.id)}">${esc(x.title || "Match")} <span class="badge">${esc(x.id)}</span></a>`).join("")}</div>` : ""}
     </div>
-  </div>`;
+  </div></details>
+  <p class="muted" style="text-align:center;font-size:13px">Share this page with parents: <a href="/">${esc(location.host)}</a> — every match appears here automatically.</p>`;
+  loadHub(); $("#hubRefresh").onclick = loadHub;
   $("#nGo").onclick = async () => {
     const title = $("#nTitle").value.trim() || "Cricket match";
     const p = $("#nPin").value.trim();
@@ -200,7 +233,7 @@ function renderHome() {
     const data = {
       id, title, status: "setup", overs: 20, perSide: 11,
       teams: [{ name: "Team A", players: [] }, { name: "Team B", players: [] }],
-      battingFirst: 0, toss: "", innings: [], createdAt: Date.now(),
+      battingFirst: 0, toss: "", innings: [], createdAt: Date.now(), listed: true, shortNames: BR.shortenSurnamesByDefault,
     };
     const res = await fetch("/api/match/" + id, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ pin: p, data }) });
     if (!res.ok) return toast("Could not create match");
@@ -241,6 +274,8 @@ function renderSetup() {
       <div><label>Batting first</label><select id="sBat"><option value="0">Team 1</option><option value="1">Team 2</option></select></div>
       <div><label>Toss / notes (optional)</label><input id="sToss" value="${esc(M.toss)}" placeholder="e.g. Team 1 won the toss and elected to bat"></div>
     </div>
+    <label class="check"><input type="checkbox" id="sShort" ${M.shortNames !== false ? "checked" : ""}> Shorten surnames to an initial (e.g. "Sam Jones" → "Sam J."). <span class="muted">Recommended for public pages — check your school's media consent list too.</span></label>
+    <label class="check"><input type="checkbox" id="sListed" ${M.listed !== false ? "checked" : ""}> Show this match on the public home page</label>
     <div class="row" style="margin-top:14px"><button id="sSave">Save draft</button><span class="spacer"></span><button class="primary" id="sStart">Start match ▸</button></div>
   </div>`;
   $("#sBat").value = String(M.battingFirst);
@@ -253,6 +288,8 @@ function renderSetup() {
       M.teams[i].players = $("#tPlayers" + i).value.split("\n").map((s) => s.trim()).filter(Boolean);
     }
     M.battingFirst = +$("#sBat").value; M.toss = $("#sToss").value.trim();
+    M.shortNames = $("#sShort").checked; M.listed = $("#sListed").checked;
+    if (M.shortNames) for (const t of M.teams) t.players = t.players.map(shortName);
     addRecent(MID, M.title);
   };
   $("#sSave").onclick = () => { read(); save(); toast("Saved"); };
@@ -596,7 +633,7 @@ function oversList(inn, S) {
 
 function renderMatch() {
   $("#matchInfo").textContent = `${M.title} · ${M.teams[0].name} v ${M.teams[1].name} · code ${MID}`;
-  document.title = M.title + " — Cricket Scorer";
+  document.title = M.title + " — " + BR.appName;
   if (M.status === "setup") return renderSetup();
   const tabs = [["live", "Live"], ["card", "Scorecard"], ["overs", "Ball by ball"], ["charts", "Charts"], ["teams", "Teams"]];
   let body = "";
@@ -627,7 +664,7 @@ function renderMatch() {
 
 function bindMatch(share) {
   app.querySelectorAll("[data-tab]").forEach((b) => (b.onclick = () => { tab = b.dataset.tab; render(); }));
-  $("#shareBtn").onclick = async () => { try { await navigator.clipboard.writeText(share); toast("Link copied — share it with viewers"); } catch { prompt("Copy this link", share); } };
+  $("#shareBtn").onclick = () => shareModal(share);
   const sb = $("#scoreBtn"); if (sb) sb.onclick = askPin;
   $("#alertBtn").onclick = alertsModal;
   bindCharts(app);
@@ -652,6 +689,54 @@ function bindMatch(share) {
   });
 }
 
+function shareModal(share) {
+  const home = location.origin + "/";
+  const embedMatch = `<iframe src="${share}&view=embed" width="100%" height="420" style="border:0;max-width:560px" title="${esc(M.title)} live score"></iframe>`;
+  const embedHub = `<iframe src="${home}?view=embed" width="100%" height="520" style="border:0;max-width:560px" title="${esc(BR.appName)} live scores"></iframe>`;
+  const fb = "https://www.facebook.com/sharer/sharer.php?u=" + encodeURIComponent(share);
+  const row = (label, val, id) => `<label>${label}</label><div class="copyrow"><input readonly id="${id}" value="${esc(val)}"><button data-copy="${id}">Copy</button></div>`;
+  modal(`<h2>Share with parents</h2>
+    ${row("Link to this match", share, "shLink")}
+    <div class="row" style="margin-top:10px"><a class="btn fb" href="${fb}" target="_blank" rel="noopener">Share on Facebook</a>${navigator.share ? `<button id="shNative">More…</button>` : ""}</div>
+    ${row("Link to all matches (good for the school website)", home, "shHome")}
+    <h3 style="margin-top:16px">Embed on the school website</h3>
+    <p class="muted" style="font-size:13px;margin:0">Paste into the website's HTML / embed block. It updates live.</p>
+    ${row("This match only", embedMatch, "shEmbed")}
+    ${row("All live &amp; recent matches", embedHub, "shEmbedHub")}
+    <div class="row" style="margin-top:14px"><span class="spacer"></span><button class="primary" id="shClose">Done</button></div>`, (el) => {
+    el.querySelectorAll("[data-copy]").forEach((b) => (b.onclick = async () => { const v = $("#" + b.dataset.copy, el).value; try { await navigator.clipboard.writeText(v); toast("Copied"); } catch { $("#" + b.dataset.copy, el).select(); } }));
+    const n = $("#shNative", el); if (n) n.onclick = () => navigator.share({ title: M.title, text: `Follow ${M.title} live`, url: share }).catch(() => {});
+    $("#shClose", el).onclick = closeModal;
+  });
+}
+
+// ---------- compact embed for school website ----------
+function renderEmbed() {
+  if (!M) { app.innerHTML = `<div class="card"><p class="muted">Loading…</p></div>`; return; }
+  const full = `/?m=${MID}`;
+  const head = `<div class="emb-head">${BR.logo ? `<img src="${esc(BR.logo)}" alt="">` : ""}<div><b>${esc(M.title)}</b>${M.title.includes(M.teams[0].name) && M.title.includes(M.teams[1].name) ? `<div class="muted">${esc(BR.schoolName)}</div>` : `<div class="muted">${esc(M.teams[0].name)} v ${esc(M.teams[1].name)}</div>`}</div><span class="spacer"></span><span id="embSync"></span></div>`;
+  if (M.status === "setup" || !M.innings.length) { app.innerHTML = `<div class="card emb">${head}<p class="muted">Starting soon — this updates automatically.</p><a class="btn" href="${full}" target="_blank" rel="noopener">Open live page ↗</a></div>`; return; }
+  const inn = curInn(), S = computeInnings(inn), idx = M.innings.length - 1;
+  const bP = M.teams[inn.bat].players, wP = M.teams[inn.bowl].players;
+  let line = "";
+  if (M.status === "done") line = `🏆 ${esc(M.result || resultText())}`;
+  else if (idx === 1 && !inn.closed) { const need = target() - S.total, left = M.overs * 6 - S.legal; line = `Need ${need} from ${left} ball${left === 1 ? "" : "s"}`; }
+  else if (inn.closed) line = `Innings break — target ${S.total + 1}`;
+  const prev = idx === 1 ? (() => { const A = computeInnings(M.innings[0]); return `<div class="muted">${esc(M.teams[M.innings[0].bat].name)} ${A.total}/${A.wkts} (${oversStr(A.legal)})</div>`; })() : "";
+  const bats = [inn.cur.s, inn.cur.ns].filter((i) => i != null && !inn.closed).map((i, k) => `<span>${k === 0 ? "🏏 " : ""}${esc(bP[i])} <b>${S.bat[i]?.r ?? 0}</b>(${S.bat[i]?.b ?? 0})</span>`).join("");
+  const bw = inn.cur.b ?? inn.lastBowler, bws = bw != null ? S.bowl[bw] : null;
+  const last = S.overs[S.overs.length - 1];
+  app.innerHTML = `<div class="card emb">${head}
+    ${prev}
+    <div class="emb-score"><span class="emb-team">${esc(M.teams[inn.bat].name)}</span><span class="emb-big">${S.total}/${S.wkts}</span><span class="muted">(${oversStr(S.legal)}/${M.overs} ov) · RR ${rate(S.total, S.legal)}</span></div>
+    ${line ? `<div class="target">${line}</div>` : ""}
+    ${bats ? `<div class="emb-bats">${bats}</div>` : ""}
+    ${bws && !inn.closed ? `<div class="muted" style="font-size:14px">⚾ ${esc(wP[bw])} ${oversStr(bws.balls)}-${bws.m}-${bws.r}-${bws.w}</div>` : ""}
+    ${last && M.status !== "done" ? `<div class="balls">${last.balls.map((b) => `<span class="ball ${ballClass(b)}">${ballLabel(b)}</span>`).join("")}</div>` : ""}
+    <a class="btn primary-link" href="${full}" target="_blank" rel="noopener">Full scorecard &amp; charts ↗</a>
+  </div>`;
+}
+
 function askPin() {
   modal(`<h2>Scorer access</h2><p class="muted">Enter the scorer PIN for this match.</p><input id="pIn" inputmode="numeric" autofocus>
     <div class="row" style="margin-top:12px"><button id="pCancel">Cancel</button><span class="spacer"></span><button class="primary" id="pOk">Unlock</button></div>`, (el) => {
@@ -670,6 +755,7 @@ function askPin() {
 function render() {
   if (!MID) return renderHome();
   if (VIEW === "tv") return renderTV();
+  if (VIEW === "embed") return renderEmbed();
   if (!M) { app.innerHTML = `<div class="card"><h2>Match ${esc(MID)}</h2><p class="muted">Loading… If this persists, the match code may not exist.</p><a href="/">← Home</a></div>`; return; }
   renderMatch();
 }

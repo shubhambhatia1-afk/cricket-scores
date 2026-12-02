@@ -212,7 +212,8 @@ function renderTV() {
   app.innerHTML = `
   <div class="tv-wrap">
     <div class="tv-head">
-      <div class="tv-title">${esc(M.title)}</div>
+      ${BR.logo ? `<img class="tv-logo" src="${esc(BR.logo)}" alt="">` : ""}
+      <div class="tv-title">${esc(M.title)}<small>${esc(BR.schoolName)}</small></div>
       <div class="tv-actions"><button id="fsBtn" title="Full screen">⛶ Full screen</button><a href="/?m=${esc(MID)}">Exit</a></div>
     </div>
     <div class="tv-main">

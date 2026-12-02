@@ -1,0 +1,14 @@
+{
+  "schoolName": "Melonba High School",
+  "appName": "Melonba Cricket",
+  "tagline": "Live cricket scores from Melonba High School",
+  "motto": "RISE",
+  "logo": "/brand/logo.png",
+  "colors": {
+    "primary": "#273992",
+    "secondary": "#fec140",
+    "accent": "#f1592a"
+  },
+  "website": "",
+  "shortenSurnamesByDefault": true
+}

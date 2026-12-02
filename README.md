@@ -1,4 +1,6 @@
-# 🏏 Cricket Scorer
+# 🏏 Melonba Cricket
+
+Live cricket scoring for Melonba High School — built so parents can follow matches from the school website or Facebook.
 
 A simple, mobile-friendly cricket scoring app with **live sync** across devices.
 Runs entirely on Cloudflare (Workers + Durable Objects), free-tier friendly. No build step.
@@ -17,6 +19,15 @@ Runs entirely on Cloudflare (Workers + Durable Objects), free-tier friendly. No 
 - **Live sync**: every viewer's page updates instantly over WebSockets
 - Scorer PIN: anyone with the link can watch; only someone with the PIN can score
 - **Push notifications** (iPhone, Android, desktop): end of every over, wickets, 50s/100s, end of innings & result — even with the app closed. Each viewer picks which alerts they want.
+
+## School branding & sharing with parents
+- **Branding lives in `brand.json`** (school name, app name, tagline, motto, colours) and `public/brand/logo.png`.
+  Change those two files to rebrand — header, home page, big screen, app icon and Facebook previews all follow.
+- **One link for parents:** the home page lists every live, upcoming and recent match automatically. Post that link on the school website.
+- **Facebook:** each match link shows the school logo and the live score in the post preview. Use *Share → Share on Facebook*.
+- **School website embed:** *Share* gives two `<iframe>` snippets — a single live match, or a box listing all live & recent matches.
+- **Privacy:** at setup, *Shorten surnames to an initial* (on by default) stores "Sam Jones" as "Sam J." so full names never go online.
+  Untick *Show this match on the public home page* for matches that shouldn't be listed. Check the school's media-consent list before publishing names.
 
 ## How to use
 1. Open the site → **New match** → enter a title and a scorer PIN → *Create match*.

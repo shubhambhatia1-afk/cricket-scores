@@ -152,3 +152,75 @@ body.tv .topbar>*:not(#sync){display:none}
 .tv-chart .viz-legend{font-size:clamp(13px,1.2vw,20px)}
 .tv-chart .ax{font-size:13px}.tv-chart .lbl{font-size:16px}
 @media (max-aspect-ratio:1/1){.tv-main{grid-template-columns:1fr}}
+
+/* ================= School branding ================= */
+:root{
+  --brand:#273992;--brand-ink:#fff;--brand-2:#fec140;--brand-2-ink:#111;--brand-3:#f1592a;--brand-3-ink:#111;
+  --bg:#f4f6fb;--chip:#eceff7;--line:#e0e4ef;
+  --accent:var(--brand);--accent-ink:var(--brand-ink);
+  --series-1:#3a52c4;--series-2:#f1592a;--grid:#e6e9f2;
+}
+@media (prefers-color-scheme: dark){:root{
+  --bg:#0e1324;--card:#151c33;--ink:#e8ebf5;--muted:#99a1bd;--line:#26304d;--chip:#1e2742;
+  --accent:#5b70d6;--accent-ink:#fff;
+  --series-1:#7d8fe8;--series-2:#f1592a;--grid:#222b45;--axis:#99a1bd;
+}}
+.topbar{background:var(--brand);border-bottom:4px solid var(--brand-2);color:var(--brand-ink)}
+.topbar .brand{color:var(--brand-ink);display:flex;align-items:center;gap:10px}
+.topbar .brand img{height:38px;width:38px;border-radius:50%;background:#fff;padding:2px}
+.topbar #matchInfo{color:var(--brand-ink);opacity:.8}
+.topbar .sync{background:rgba(255,255,255,.15);color:var(--brand-ink)}
+.topbar .sync.on::first-letter{color:#7ee2a8}
+.topbar .sync.off::first-letter{color:#ffb4a2}
+.tabs button.active{background:var(--brand);color:var(--brand-ink);border-color:var(--brand)}
+.target{border-left:4px solid var(--brand-2)}
+.ball.b4{background:var(--brand);border-color:var(--brand)}
+.ball.x{background:#fff1cc;color:#6b4a00;border-color:var(--brand-2)}
+.pad .mod.on{background:var(--brand-2);color:var(--brand-2-ink);border-color:var(--brand-2)}
+.check{display:flex;gap:10px;align-items:flex-start;color:var(--ink);font-size:14px;margin-top:12px}
+.check input{width:20px;height:20px;flex:none;margin-top:1px}
+
+/* home hero + match hub */
+.hero{display:flex;align-items:center;gap:18px;padding:18px;margin-bottom:14px;border-radius:var(--radius);background:var(--brand);color:var(--brand-ink);border-bottom:5px solid var(--brand-2)}
+.hero img{width:clamp(72px,18vw,110px);height:auto;border-radius:50%;background:#fff;padding:4px;flex:none}
+.hero h1{margin:0 0 4px;font-size:clamp(22px,5vw,32px)}
+.hero p{margin:0;opacity:.9}
+.motto{display:inline-block;margin-top:8px;padding:2px 10px;border-radius:99px;background:var(--brand-2);color:var(--brand-2-ink);font-weight:800;letter-spacing:.2em;font-size:12px}
+.hub{display:flex;flex-direction:column}
+.hub-item{display:block;padding:12px 4px;border-bottom:1px solid var(--line);color:var(--ink);text-decoration:none}
+.hub-item:last-child{border-bottom:0}
+.hub-item:hover .hub-title{text-decoration:underline}
+.hub-top{display:flex;align-items:center;gap:8px}
+.hub-title{font-weight:700;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hub-time{font-size:12px;white-space:nowrap}
+.hub-line{font-size:14px;margin-top:3px;color:var(--muted)}
+.pill{font-size:11px;font-weight:700;padding:2px 8px;border-radius:99px;background:var(--chip);color:var(--muted);white-space:nowrap}
+.pill.live{background:#d93a1a;color:#fff}
+.pill.soon{background:var(--brand-2);color:var(--brand-2-ink)}
+.scorer-tools summary{cursor:pointer;padding:2px 0}
+
+/* share modal */
+.copyrow{display:flex;gap:6px}.copyrow input{font-size:13px}
+a.btn.fb{background:#1877f2;border-color:#1877f2;color:#fff;font-weight:600}
+
+/* embed (iframe on school website) */
+body.embed{background:transparent}
+body.embed .topbar{display:none}
+body.embed main{padding:0;max-width:none}
+body.embed .card{margin:0;border-top:4px solid var(--brand)}
+.emb-head{display:flex;align-items:center;gap:10px;margin-bottom:10px}
+.emb-head img{width:44px;height:44px;border-radius:50%}
+.emb-head .muted{font-size:13px}
+.emb-score{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;margin:6px 0}
+.emb-team{font-weight:700}
+.emb-big{font-size:34px;font-weight:800;letter-spacing:-1px}
+.emb-bats{display:flex;gap:16px;flex-wrap:wrap;font-size:14px;margin:8px 0}
+a.btn.primary-link{display:block;text-align:center;margin-top:12px;background:var(--brand);color:var(--brand-ink);border-color:var(--brand);font-weight:600}
+
+/* big screen in school colours */
+body.tv{--bg:#0c1230;--card:#131b40;--line:#26306a;--chip:#1c2552;--muted:#a3abd6;--series-1:#7d8fe8;--series-2:#f1592a;--grid:#1f2850;--axis:#a3abd6}
+.tv-head{border-bottom:3px solid var(--brand-2);padding-bottom:10px}
+.tv-logo{height:clamp(44px,6vh,84px);width:auto;border-radius:50%;background:#fff;padding:3px}
+.tv-title small{display:block;font-size:.5em;font-weight:500;color:var(--muted)}
+.tv-banner{background:var(--brand-2);color:var(--brand-2-ink)}
+body.tv .ball.b4{background:#5b70d6;border-color:#5b70d6}

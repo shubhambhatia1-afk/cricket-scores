@@ -2,13 +2,20 @@
 // Each match lives in its own Durable Object; all connected browsers get pushes over WebSocket,
 // and subscribed devices (incl. iPhones with the app on the home screen) get Web Push alerts.
 import { generateVapidKeys, sendPush } from "./webpush.js";
+import brand from "../brand.json";
 
-const KEYS_NAME = "vapid:keys"; // reserved DO name (colon can't appear in a match id)
+const KEYS_NAME = "vapid:keys"; // reserved DO names (a colon can't appear in a match id)
+const HUB_NAME = "index:hub";
 const BATCH = 40;               // pushes per invocation (free plan allows 50 subrequests)
 
 export default {
   async fetch(req, env) {
     const url = new URL(req.url);
+    if (url.pathname === "/" ) return serveHtml(req, env, url);
+    if (url.pathname === "/api/matches") {
+      return hubStub(env).fetch("https://internal/hub");
+    }
+    if (url.pathname === "/api/brand") return Response.json(publicBrand());
     if (url.pathname === "/api/vapid") {
       return keysStub(env).fetch("https://internal/keys");
     }
@@ -28,13 +35,13 @@ export default {
 
 function manifest(m) {
   return {
-    name: "Cricket Scorer",
-    short_name: "Cricket",
+    name: brand.appName || "Cricket Scorer",
+    short_name: (brand.appName || "Cricket").slice(0, 12),
     start_url: m ? `/?m=${m}` : "/",
     scope: "/",
     display: "standalone",
     background_color: "#f4f6f3",
-    theme_color: "#1f7a4d",
+    theme_color: brand.colors?.primary || "#1f7a4d",
     icons: [
       { src: "/icon-192.png", sizes: "192x192", type: "image/png" },
       { src: "/icon-512.png", sizes: "512x512", type: "image/png" },
@@ -43,6 +50,85 @@ function manifest(m) {
 }
 
 const keysStub = (env) => env.MATCH.get(env.MATCH.idFromName(KEYS_NAME));
+const hubStub = (env) => env.MATCH.get(env.MATCH.idFromName(HUB_NAME));
+
+// ---------- branding ----------
+const escHtml = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+function inkFor(hex) {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex || ""); if (!m) return "#ffffff";
+  const n = parseInt(m[1], 16), ch = [n >> 16, (n >> 8) & 255, n & 255].map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; });
+  const L = 0.2126 * ch[0] + 0.7152 * ch[1] + 0.0722 * ch[2];
+  return (1.05 / (L + 0.05)) >= ((L + 0.05) / 0.05) ? "#ffffff" : "#111111";
+}
+function publicBrand() {
+  const c = brand.colors || {};
+  const primary = c.primary || "#1f7a4d", secondary = c.secondary || primary, accent = c.accent || secondary;
+  return {
+    schoolName: brand.schoolName || "", appName: brand.appName || "Cricket Scorer", tagline: brand.tagline || "",
+    logo: brand.logo || "", website: brand.website || "", shortenSurnamesByDefault: brand.shortenSurnamesByDefault !== false,
+    motto: brand.motto || "", primary, primaryInk: inkFor(primary), secondary, secondaryInk: inkFor(secondary), accent, accentInk: inkFor(accent),
+  };
+}
+
+/** Plain-language score summary, used for link previews and the match list. */
+function summarize(d) {
+  if (!d) return { line: "", status: "unknown" };
+  const parts = (d.innings || []).map((inn) => {
+    let t = 0, w = 0, legal = 0;
+    for (const b of inn.balls || []) {
+      t += (b.r || 0) + (b.x === "wd" || b.x === "nb" ? 1 : 0) + (b.xr || 0);
+      if (b.w && b.w.how !== "Retired") w++;
+      if (b.x !== "wd" && b.x !== "nb") legal++;
+    }
+    return `${d.teams?.[inn.bat]?.name ?? ""} ${t}/${w} (${Math.floor(legal / 6)}.${legal % 6} ov)`;
+  });
+  const status = d.status === "done" ? "result" : d.status === "setup" ? "upcoming" : "live";
+  let line = parts.join(" · ");
+  if (d.status === "done" && d.result) line = `${d.result} — ${line}`;
+  if (status === "upcoming") line = `${d.teams?.[0]?.name ?? ""} v ${d.teams?.[1]?.name ?? ""} — starting soon`;
+  return { line, status };
+}
+
+async function serveHtml(req, env, url) {
+  const asset = await env.ASSETS.fetch(new Request(new URL("/", url), { headers: req.headers }));
+  const B = publicBrand();
+  const mid = (url.searchParams.get("m") || "").toUpperCase();
+  let title = B.appName, desc = B.tagline || "Live cricket scores";
+  if (/^[A-Z0-9_-]{3,40}$/.test(mid)) {
+    try {
+      const r = await env.MATCH.get(env.MATCH.idFromName(mid)).fetch(new Request(new URL(`/api/match/${mid}`, url)));
+      const { data } = await r.json();
+      if (data) {
+        const s = summarize(data);
+        title = `${s.status === "live" ? "LIVE: " : ""}${data.title} — ${B.appName}`;
+        desc = s.line || desc;
+      }
+    } catch {}
+  }
+  const img = new URL(B.logo || "/icon-512.png", url).href;
+  const head = `
+<meta name="description" content="${escHtml(desc)}">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="${escHtml(B.appName)}">
+<meta property="og:title" content="${escHtml(title)}">
+<meta property="og:description" content="${escHtml(desc)}">
+<meta property="og:url" content="${escHtml(url.href)}">
+<meta property="og:image" content="${escHtml(img)}">
+<meta name="twitter:card" content="summary">
+<link rel="icon" type="image/png" href="${escHtml(B.logo ? "/brand/favicon.png" : "/icon-192.png")}">
+<style>:root{--brand:${B.primary};--brand-ink:${B.primaryInk};--brand-2:${B.secondary};--brand-2-ink:${B.secondaryInk};--brand-3:${B.accent};--brand-3-ink:${B.accentInk}}</style>
+<script>window.BRAND=${JSON.stringify(B).replace(/</g, "\\u003c")};</script>`;
+  const out = new HTMLRewriter()
+    .on("title", { element(e) { e.setInnerContent(title); } })
+    .on('meta[name="theme-color"]', { element(e) { e.setAttribute("content", B.primary); } })
+    .on('meta[name="apple-mobile-web-app-title"]', { element(e) { e.setAttribute("content", B.appName.slice(0, 12)); } })
+    .on("head", { element(e) { e.append(head, { html: true }); } })
+    .transform(asset);
+  const res = new Response(out.body, out);
+  res.headers.set("content-type", "text/html; charset=utf-8");
+  res.headers.set("cache-control", "no-cache");
+  return res;
+}
 
 async function sha(s) {
   const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s));
@@ -84,6 +170,13 @@ export class MatchRoom {
     data.updatedAt = Date.now();
     await this.state.storage.put("data", data);
     this.broadcast(JSON.stringify({ type: "state", data }));
+    try {
+      const s = summarize(data);
+      const entry = data.listed === false || !data.id
+        ? { id: data.id, remove: true }
+        : { id: data.id, title: data.title, teams: (data.teams || []).map((t) => t.name), status: s.status, line: s.line, updatedAt: data.updatedAt };
+      if (entry.id) await hubStub(this.env).fetch("https://internal/hub", { method: "POST", body: JSON.stringify(entry) });
+    } catch {}
     if (Array.isArray(notify) && notify.length) await this.queueNotify(notify.slice(0, 5), origin);
     return { ok: true, updatedAt: data.updatedAt };
   }
@@ -137,6 +230,21 @@ export class MatchRoom {
   async fetch(req) {
     const url = new URL(req.url);
 
+    if (url.hostname === "internal" && url.pathname === "/hub") {
+      if (req.method === "POST") {
+        const e = await req.json();
+        const all = (await this.state.storage.get("hub")) || {};
+        if (e.remove) delete all[e.id]; else all[e.id] = e;
+        const keep = Object.values(all).sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 100);
+        await this.state.storage.put("hub", Object.fromEntries(keep.map((x) => [x.id, x])));
+        return Response.json({ ok: true });
+      }
+      const all = Object.values((await this.state.storage.get("hub")) || {});
+      const rank = { live: 0, upcoming: 1, result: 2 };
+      const list = all.filter((x) => Date.now() - x.updatedAt < 60 * 86400000)
+        .sort((a, b) => (rank[a.status] - rank[b.status]) || (b.updatedAt - a.updatedAt)).slice(0, 30);
+      return Response.json({ matches: list }, { headers: { "cache-control": "no-store" } });
+    }
     if (url.hostname === "internal" && url.pathname === "/keys") {
       const k = await this.ownKeys();
       return Response.json(url.searchParams.get("private") ? k : { pub: k.pub });
