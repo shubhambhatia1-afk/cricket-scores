@@ -167,11 +167,30 @@ export class MatchRoom {
     return { data: data ? publicData(data) : null, pinHash: pinHash ?? null };
   }
 
+  /**
+   * One place for every PIN check. Accepts this match's scorer PIN or the site admin PIN
+   * (ADMIN_PIN secret in Cloudflare, honoured only if 8+ characters). 10 wrong tries lock the match for 10 minutes.
+   */
+  async checkPin(given) {
+    given = String(given ?? "");
+    const pinHash = await this.state.storage.get("pin");
+    const fails = (await this.state.storage.get("fails")) || { n: 0, until: 0 };
+    if (fails.until > Date.now()) return { ok: false, throttled: true, pinHash };
+    const h = await sha(given);
+    const adminPin = String(this.env.ADMIN_PIN ?? "");
+    const admin = adminPin.length >= 8 && h === (await sha(adminPin));
+    if (!pinHash) return { ok: true, admin, fresh: true, pinHash: null, h };
+    if (admin || h === pinHash) { if (fails.n) await this.state.storage.delete("fails"); return { ok: true, admin, pinHash, h }; }
+    fails.n++;
+    if (fails.n >= 10) { fails.until = Date.now() + 10 * 60 * 1000; fails.n = 0; }
+    await this.state.storage.put("fails", fails);
+    return { ok: false, pinHash };
+  }
+
   async write(pin, data, notify, origin) {
-    const { pinHash } = await this.load();
-    const h = await sha(String(pin ?? ""));
-    if (pinHash && pinHash !== h) return { ok: false, error: "Wrong scorer PIN" };
-    if (!pinHash) await this.state.storage.put("pin", h);
+    const c = await this.checkPin(pin);
+    if (!c.ok) return { ok: false, error: c.throttled ? "Too many wrong PINs. Try again in 10 minutes." : "Wrong scorer PIN" };
+    if (c.fresh) await this.state.storage.put("pin", c.h);
     data = publicData(data); // never store a name the privacy settings don't allow
     data.updatedAt = Date.now();
     await this.state.storage.put("data", data);
@@ -297,9 +316,9 @@ export class MatchRoom {
       // needs this match's scorer PIN, or the site-wide ADMIN_PIN secret if one is set in Cloudflare
       const body = await req.json().catch(() => ({}));
       const { data, pinHash } = await this.load();
-      const given = String(body.pin ?? "");
-      const admin = this.env.ADMIN_PIN && given === String(this.env.ADMIN_PIN);
-      if (!admin && (!pinHash || pinHash !== (await sha(given)))) return Response.json({ ok: false, error: "Wrong PIN" }, { status: 403 });
+      const c = await this.checkPin(body.pin);
+      if (c.throttled) return Response.json({ ok: false, error: "Too many wrong PINs. Try again in 10 minutes." }, { status: 429 });
+      if (!c.ok || (!pinHash && !c.admin)) return Response.json({ ok: false, error: "Wrong PIN" }, { status: 403 });
       const id = data?.id || url.pathname.split("/")[3]?.toUpperCase();
       this.broadcast(JSON.stringify({ type: "deleted" }));
       for (const ws of this.state.getWebSockets()) { try { ws.close(1000, "deleted"); } catch {} }
@@ -315,10 +334,17 @@ export class MatchRoom {
       return Response.json(r, { status: r.ok ? 200 : 403 });
     }
     if (req.method === "POST") {
+      // verify a PIN (optionally setting a new scorer PIN, e.g. after unlocking with the admin PIN)
       const body = await req.json().catch(() => ({}));
-      const { pinHash } = await this.load();
-      const ok = !pinHash || pinHash === (await sha(String(body.pin ?? "")));
-      return Response.json({ ok, locked: !!pinHash });
+      const c = await this.checkPin(body.pin);
+      if (c.throttled) return Response.json({ ok: false, locked: true, error: "Too many wrong PINs. Try again in 10 minutes." }, { status: 429 });
+      if (c.ok && body.newPin != null) {
+        const np = String(body.newPin).trim();
+        if (np.length < 3) return Response.json({ ok: false, error: "New PIN must be at least 3 characters" }, { status: 400 });
+        await this.state.storage.put("pin", await sha(np));
+        return Response.json({ ok: true, locked: true, changed: true });
+      }
+      return Response.json({ ok: c.ok, admin: !!(c.ok && c.admin), locked: !!c.pinHash });
     }
     return new Response("Method not allowed", { status: 405 });
   }

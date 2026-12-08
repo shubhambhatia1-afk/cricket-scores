@@ -35,7 +35,16 @@ Runs entirely on Cloudflare (Workers + Durable Objects), free-tier friendly. No 
   - Pages are marked `noindex` and `robots.txt` blocks search engines (Facebook's link-preview crawler is still allowed).
   - Untick *Show this match on the public home page* for matches that shouldn't be listed.
 - **Deleting matches:** on the home page tap *🗑 Delete past matches*, or the 🗑 button inside a match. It needs that match's scorer PIN.
-  To delete matches whose PIN is lost, set an `ADMIN_PIN` secret in Cloudflare (Workers & Pages → cricket-scores → Settings → Variables and Secrets); that PIN can delete any match.
+
+## Site admin PIN (for forgotten scorer PINs)
+Set once in Cloudflare: **Workers & Pages → cricket-scores → Settings → Variables and Secrets → Add → type *Secret***,
+name `ADMIN_PIN`, value at least 8 characters (shorter values are ignored). Secrets survive redeploys and are never in this repo.
+
+The admin PIN works anywhere a scorer PIN is asked for:
+- **Score** on any match: unlocks scoring, then offers to set a new scorer PIN to hand back to the scorer (the old one stops working).
+- **Delete** any match.
+
+Ten wrong PINs on a match lock it for 10 minutes.
 
 ## How to use
 1. Open the site → **New match** → enter a title and a scorer PIN → *Create match*.

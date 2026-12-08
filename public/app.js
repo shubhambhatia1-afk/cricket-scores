@@ -232,7 +232,7 @@ function deleteMatchModal(id, title, after) {
     $("#dCancel", el).onclick = closeModal;
     $("#dOk", el).onclick = async () => {
       const res = await fetch("/api/match/" + id, { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ pin: $("#dPin", el).value.trim() }) }).catch(() => null);
-      if (!res || !res.ok) return toast(res && res.status === 403 ? "Wrong PIN — match not deleted" : "Couldn't delete — check your connection");
+      if (!res || !res.ok) return toast(res && res.status === 403 ? "Wrong PIN — match not deleted" : res && res.status === 429 ? "Too many wrong PINs. Try again in 10 minutes." : "Couldn't delete — check your connection");
       try { localStorage.removeItem("pin_" + id); localStorage.removeItem("names_" + id); localStorage.setItem("recent", JSON.stringify(recent().filter((x) => x.id !== id))); } catch {}
       closeModal(); toast("Match deleted"); after && after();
     };
@@ -814,15 +814,33 @@ function renderEmbed() {
   </div>`;
 }
 
+/** After unlocking with the admin PIN: optionally give the match a new scorer PIN to hand back to the scorer. */
+function newPinModal() {
+  modal(`<h2>Unlocked with the admin PIN</h2>
+    <p>You can score now. To hand this match back to the scorer, set a new scorer PIN for it (the old one stops working).</p>
+    <label>New scorer PIN</label><input id="npIn" inputmode="numeric" autocomplete="off">
+    <div class="row" style="margin-top:12px"><button id="npSkip">Not now</button><span class="spacer"></span><button class="primary" id="npOk">Set new PIN</button></div>`, (el) => {
+    $("#npSkip", el).onclick = closeModal;
+    $("#npOk", el).onclick = async () => {
+      const np = $("#npIn", el).value.trim();
+      if (np.length < 3) return toast("Choose a PIN of at least 3 characters");
+      const r = await fetch("/api/match/" + MID, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ pin, newPin: np }) }).then((r) => r.json()).catch(() => ({}));
+      if (!r.ok) return toast(r.error || "Couldn't change the PIN");
+      pin = np; setPin(MID, np); closeModal(); toast("New scorer PIN set. Pass it to the scorer.");
+    };
+  });
+}
+
 function askPin() {
-  modal(`<h2>Scorer access</h2><p class="muted">Enter the scorer PIN for this match.</p><input id="pIn" inputmode="numeric" autofocus>
+  modal(`<h2>Scorer access</h2><p class="muted">Enter the scorer PIN for this match. Forgotten it? Ask the site admin to enter the admin PIN.</p><input id="pIn" inputmode="numeric" autocomplete="off" autofocus>
     <div class="row" style="margin-top:12px"><button id="pCancel">Cancel</button><span class="spacer"></span><button class="primary" id="pOk">Unlock</button></div>`, (el) => {
     $("#pCancel", el).onclick = closeModal;
     const go = async () => {
       const p = $("#pIn", el).value.trim();
       const r = await fetch("/api/match/" + MID, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ pin: p }) }).then((r) => r.json()).catch(() => ({}));
-      if (!r.ok) return toast("Wrong PIN");
+      if (!r.ok) return toast(r.error || "Wrong PIN");
       pin = p; setPin(MID, p); isScorer = true; closeModal(); render();
+      if (r.admin) newPinModal();
     };
     $("#pOk", el).onclick = go;
     // only react to Enter; never return false here, or the browser cancels every other keypress (iPhone PIN bug)
