@@ -825,7 +825,8 @@ function askPin() {
       pin = p; setPin(MID, p); isScorer = true; closeModal(); render();
     };
     $("#pOk", el).onclick = go;
-    $("#pIn", el).onkeydown = (e) => e.key === "Enter" && go();
+    // only react to Enter; never return false here, or the browser cancels every other keypress (iPhone PIN bug)
+    $("#pIn", el).addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); go(); } });
   });
 }
 
