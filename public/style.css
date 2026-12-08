@@ -259,3 +259,8 @@ body.poster .topbar{display:none}
 .hub-del{flex:none;font-size:13px;padding:7px 10px}
 .small-btn{font-size:13px;padding:6px 12px;color:var(--muted)}
 button.danger-fill{background:#c0392b;border-color:#c0392b;color:#fff}
+
+/* PIN box with keyboard switch */
+.pinrow{display:flex;gap:6px}
+.pinrow .pin{flex:1;min-width:0;letter-spacing:.08em}
+.kbd-toggle{flex:none;min-width:58px;font-weight:700;font-size:13px}

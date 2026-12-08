@@ -220,15 +220,31 @@ async function loadHub() {
     el.querySelectorAll("[data-del]").forEach((b) => (b.onclick = () => deleteMatchModal(b.dataset.del, b.dataset.title, loadHub)));
   } catch { el.innerHTML = `<p class="muted">Couldn't load matches — check your connection.</p>`; }
 }
+/**
+ * PIN box: opens the number pad by default, with a button to switch to a full keyboard (the admin PIN has letters).
+ * Auto-capitalise/autocorrect are off so phones don't change what's typed.
+ */
+function pinInput(id, value = "", extra = "") {
+  return `<div class="pinrow"><input id="${id}" class="pin" inputmode="numeric" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" value="${esc(value)}" ${extra}><button type="button" class="kbd-toggle" data-for="${id}">ABC</button></div>`;
+}
+function bindPinToggles(root) {
+  root.querySelectorAll(".kbd-toggle").forEach((b) => (b.onclick = () => {
+    const i = root.querySelector("#" + b.dataset.for);
+    const toText = i.inputMode !== "text";
+    i.blur(); i.inputMode = toText ? "text" : "numeric"; b.textContent = toText ? "123" : "ABC";
+    setTimeout(() => i.focus(), 50); // re-focus so the phone swaps keyboards
+  }));
+}
 let manageMode = false;
 /** Ask for the PIN, then delete a match for everyone. Used from the home page and from inside a match. */
 function deleteMatchModal(id, title, after) {
   const saved = getPin(id) || "";
   modal(`<h2>Delete match?</h2>
     <p><b>${esc(title || id)}</b> will be removed from the website for everyone, including its scorecard, charts and alerts. This can't be undone.</p>
-    <label>Scorer PIN for this match${saved ? " (filled in from this device)" : ""}</label><input id="dPin" inputmode="numeric" value="${esc(saved)}" autocomplete="off">
+    <label>Scorer PIN for this match${saved ? " (filled in from this device)" : ""}</label>${pinInput("dPin", saved)}
     <p class="muted" style="font-size:13px;margin:6px 0 0">Forgotten it? The site admin PIN also works, if one has been set up.</p>
     <div class="row" style="margin-top:14px"><button id="dCancel">Cancel</button><span class="spacer"></span><button class="primary danger-fill" id="dOk">Delete match</button></div>`, (el) => {
+    bindPinToggles(el);
     $("#dCancel", el).onclick = closeModal;
     $("#dOk", el).onclick = async () => {
       const res = await fetch("/api/match/" + id, { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ pin: $("#dPin", el).value.trim() }) }).catch(() => null);
@@ -257,7 +273,7 @@ function renderHome() {
       <h2>New match</h2>
       <p class="muted">Create a match, set a scorer PIN, then share the link. Anyone with the link can watch live; only someone with the PIN can score.</p>
       <label>Match title</label><input id="nTitle" placeholder="e.g. Staff XI v Students XI">
-      <label>Scorer PIN (keep it private)</label><input id="nPin" inputmode="numeric" placeholder="e.g. 4821">
+      <label>Scorer PIN (keep it private)</label>${pinInput("nPin", "", 'placeholder="e.g. 4821"')}
       <div class="row" style="margin-top:12px"><button class="primary" id="nGo">Create match</button></div>
     </div>
     <div class="card">
@@ -285,6 +301,7 @@ function renderHome() {
     setPin(id, p); addRecent(id, title);
     location.href = "/?m=" + id;
   };
+  bindPinToggles(app);
   $("#jGo").onclick = () => { const c = $("#jCode").value.trim().toUpperCase(); if (c) location.href = "/?m=" + c; };
 }
 
@@ -818,8 +835,9 @@ function renderEmbed() {
 function newPinModal() {
   modal(`<h2>Unlocked with the admin PIN</h2>
     <p>You can score now. To hand this match back to the scorer, set a new scorer PIN for it (the old one stops working).</p>
-    <label>New scorer PIN</label><input id="npIn" inputmode="numeric" autocomplete="off">
+    <label>New scorer PIN</label>${pinInput("npIn")}
     <div class="row" style="margin-top:12px"><button id="npSkip">Not now</button><span class="spacer"></span><button class="primary" id="npOk">Set new PIN</button></div>`, (el) => {
+    bindPinToggles(el);
     $("#npSkip", el).onclick = closeModal;
     $("#npOk", el).onclick = async () => {
       const np = $("#npIn", el).value.trim();
@@ -832,8 +850,9 @@ function newPinModal() {
 }
 
 function askPin() {
-  modal(`<h2>Scorer access</h2><p class="muted">Enter the scorer PIN for this match. Forgotten it? Ask the site admin to enter the admin PIN.</p><input id="pIn" inputmode="numeric" autocomplete="off" autofocus>
+  modal(`<h2>Scorer access</h2><p class="muted">Enter the scorer PIN for this match. Forgotten it? Ask the site admin to enter the admin PIN.</p>${pinInput("pIn", "", "autofocus")}<p class="muted" style="font-size:12px;margin:6px 0 0">PIN has letters? Tap <b>ABC</b> for the full keyboard.</p>
     <div class="row" style="margin-top:12px"><button id="pCancel">Cancel</button><span class="spacer"></span><button class="primary" id="pOk">Unlock</button></div>`, (el) => {
+    bindPinToggles(el);
     $("#pCancel", el).onclick = closeModal;
     const go = async () => {
       const p = $("#pIn", el).value.trim();
