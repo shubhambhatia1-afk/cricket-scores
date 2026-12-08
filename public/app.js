@@ -24,6 +24,25 @@ const BR = Object.assign({ appName: "Cricket Scorer", schoolName: "", tagline: "
 })();
 /** "Sam Jones" -> "Sam J." (keeps single names and already-short names as they are) */
 function shortName(n) { const p = n.trim().split(/\s+/); return p.length < 2 ? n.trim() : `${p.slice(0, -1).join(" ")} ${p[p.length - 1][0].toUpperCase()}.`; }
+// ---------- student-name privacy ----------
+// Full names live only in this browser (the scorer's device). Everything sent to the server is the public version.
+const P = window.CricketPrivacy;
+function localNames() { try { return JSON.parse(localStorage.getItem("names_" + MID) || "null"); } catch { return null; } }
+function setLocalNames(teams) { try { localStorage.setItem("names_" + MID, JSON.stringify(teams.map((t) => t.players.slice()))); } catch {} }
+/** On the scorer's own screen, swap the public names back for the full ones kept on this device. */
+function overlayLocalNames(d) {
+  const L = localNames();
+  if (!d || !L || VIEW || !isScorer) return d;
+  d.teams.forEach((t, i) => { if (L[i]) t.players = t.players.map((n, k) => L[i][k] ?? n); });
+  return d;
+}
+/** Run fn while M shows public names (used for anything that leaves the device, e.g. notifications). */
+function withPublicNames(fn) {
+  const keep = M.teams.map((t) => t.players);
+  const pub = P.publicData(M);
+  M.teams.forEach((t, i) => (t.players = pub.teams[i].players));
+  try { return fn(); } finally { M.teams.forEach((t, i) => (t.players = keep[i])); }
+}
 function timeAgo(t) { const s = (Date.now() - t) / 1000; if (s < 90) return "just now"; if (s < 3600) return Math.round(s / 60) + " min ago"; if (s < 86400) return Math.round(s / 3600) + " h ago"; return new Date(t).toLocaleDateString(undefined, { day: "numeric", month: "short" }); }
 
 // ---------- utils ----------
@@ -155,7 +174,7 @@ async function save() {
   saving++;
   const notify = pendingNotify; pendingNotify = null;
   try {
-    const res = await fetch("/api/match/" + MID, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ pin, data: M, notify }) });
+    const res = await fetch("/api/match/" + MID, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ pin, data: P.publicData(M), notify }) });
     if (!res.ok) { const j = await res.json().catch(() => ({})); toast(j.error || "Save failed"); }
   } catch { toast("Offline — will retry on next change"); }
   finally { saving--; }
@@ -174,7 +193,7 @@ function connect() {
     if (msg.type === "state") {
       if (saving && isScorer) return; // our own write is in flight
       if (!msg.data && !M) { M = null; render(); return; }
-      if (msg.data && (!M || (msg.data.updatedAt || 0) >= (M.updatedAt || 0))) { M = msg.data; render(); }
+      if (msg.data && (!M || (msg.data.updatedAt || 0) >= (M.updatedAt || 0))) { M = overlayLocalNames(msg.data); render(); }
     }
   };
   clearInterval(connect._p); connect._p = setInterval(() => ws.readyState === 1 && ws.send("ping"), 25000);
@@ -233,7 +252,7 @@ function renderHome() {
     const data = {
       id, title, status: "setup", overs: 20, perSide: 11,
       teams: [{ name: "Team A", players: [] }, { name: "Team B", players: [] }],
-      battingFirst: 0, toss: "", innings: [], createdAt: Date.now(), listed: true, shortNames: BR.shortenSurnamesByDefault,
+      battingFirst: 0, toss: "", innings: [], createdAt: Date.now(), listed: true, privacy: { mode: BR.shortenSurnamesByDefault === false ? "full" : "initial", hidden: [[], []] },
     };
     const res = await fetch("/api/match/" + id, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ pin: p, data }) });
     if (!res.ok) return toast("Could not create match");
@@ -269,16 +288,45 @@ function renderSetup() {
       <textarea id="tPlayers${i}" placeholder="Player 1&#10;Player 2&#10;...">${esc(t[i].players.join("\n"))}</textarea>
     </div>`).join("")}
   </div>
+  <div class="card privacy-box">
+    <h3>🔒 Student privacy</h3>
+    <p class="muted" style="margin:0 0 4px;font-size:14px">Full names stay on <b>this device only</b> so you can score with them. The website, Facebook previews, the big screen and notifications only ever get the version below.</p>
+    <label>Names shown to parents and the public</label>
+    <select id="sNameMode">${Object.entries(P.MODES).map(([k, l]) => `<option value="${k}" ${k === P.settings(M).mode ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>
+    <div id="fullWarn" class="warn hidden">⚠️ Full names will be visible to anyone with the link, including on Facebook. Only use this if every student has media consent.</div>
+    <label>Don't publish a student's name at all (e.g. not on the media-consent list) — tap to hide. They'll show as "Player 3".</label>
+    <div id="hideList"></div>
+    <div id="pubPreview" class="pub-preview"></div>
+  </div>
   <div class="card">
     <div class="grid2">
       <div><label>Batting first</label><select id="sBat"><option value="0">Team 1</option><option value="1">Team 2</option></select></div>
       <div><label>Toss / notes (optional)</label><input id="sToss" value="${esc(M.toss)}" placeholder="e.g. Team 1 won the toss and elected to bat"></div>
     </div>
-    <label class="check"><input type="checkbox" id="sShort" ${M.shortNames !== false ? "checked" : ""}> Shorten surnames to an initial (e.g. "Sam Jones" → "Sam J."). <span class="muted">Recommended for public pages — check your school's media consent list too.</span></label>
     <label class="check"><input type="checkbox" id="sListed" ${M.listed !== false ? "checked" : ""}> Show this match on the public home page</label>
     <div class="row" style="margin-top:14px"><button id="sSave">Save draft</button><span class="spacer"></span><button class="primary" id="sStart">Start match ▸</button></div>
   </div>`;
   $("#sBat").value = String(M.battingFirst);
+  // privacy panel: hidden students tracked by team + name so editing the list keeps the right people hidden
+  const ps = P.settings(M);
+  const hiddenSet = new Set();
+  M.teams.forEach((t, ti) => (ps.hidden[ti] || []).forEach((i) => t.players[i] != null && hiddenSet.add(ti + "|" + t.players[i])));
+  const listFor = (i) => $("#tPlayers" + i).value.split("\n").map((s) => s.trim()).filter(Boolean);
+  const hiddenIdx = (ti, names) => names.map((n, i) => (hiddenSet.has(ti + "|" + n) ? i : -1)).filter((i) => i >= 0);
+  const drawPrivacy = () => {
+    const mode = $("#sNameMode").value;
+    $("#fullWarn").classList.toggle("hidden", mode !== "full");
+    $("#hideList").innerHTML = [0, 1].map((ti) => {
+      const names = listFor(ti);
+      const tn = $("#tName" + ti).value.trim() || "Team " + (ti + 1);
+      return names.length ? `<div class="hide-team"><b>${esc(tn)}</b><div class="chips">${names.map((n) => `<button type="button" class="chip ${hiddenSet.has(ti + "|" + n) ? "on" : ""}" data-hide="${ti}|${esc(n)}">${hiddenSet.has(ti + "|" + n) ? "🙈 " : ""}${esc(n)}</button>`).join("")}</div></div>` : "";
+    }).join("") || `<p class="muted" style="font-size:13px">Add players above to choose who to hide.</p>`;
+    $("#pubPreview").innerHTML = [0, 1].map((ti) => { const names = listFor(ti); if (!names.length) return ""; return `<div><span class="muted">Public will see (${esc($("#tName" + ti).value.trim() || "Team " + (ti + 1))}):</span> ${esc(P.publicNames(names, mode, hiddenIdx(ti, names)).join(", "))}</div>`; }).join("");
+    $("#hideList").querySelectorAll("[data-hide]").forEach((b) => (b.onclick = () => { const k = b.dataset.hide; hiddenSet.has(k) ? hiddenSet.delete(k) : hiddenSet.add(k); drawPrivacy(); }));
+  };
+  [0, 1].forEach((i) => { $("#tPlayers" + i).addEventListener("input", drawPrivacy); $("#tName" + i).addEventListener("input", drawPrivacy); });
+  $("#sNameMode").onchange = drawPrivacy;
+  drawPrivacy();
   const read = () => {
     M.title = $("#sTitle").value.trim() || M.title;
     M.overs = Math.max(1, parseInt($("#sOvers").value) || 20);
@@ -288,8 +336,10 @@ function renderSetup() {
       M.teams[i].players = $("#tPlayers" + i).value.split("\n").map((s) => s.trim()).filter(Boolean);
     }
     M.battingFirst = +$("#sBat").value; M.toss = $("#sToss").value.trim();
-    M.shortNames = $("#sShort").checked; M.listed = $("#sListed").checked;
-    if (M.shortNames) for (const t of M.teams) t.players = t.players.map(shortName);
+    M.listed = $("#sListed").checked;
+    M.privacy = { mode: $("#sNameMode").value, hidden: [0, 1].map((ti) => hiddenIdx(ti, M.teams[ti].players)) };
+    delete M.shortNames;
+    setLocalNames(M.teams);
     addRecent(MID, M.title);
   };
   $("#sSave").onclick = () => { read(); save(); toast("Saved"); };
@@ -298,7 +348,7 @@ function renderSetup() {
     for (const i of [0, 1]) {
       const need = M.perSide;
       // pad with placeholder names so a quick game can start fast
-      while (M.teams[i].players.length < need) M.teams[i].players.push(`${M.teams[i].name} ${M.teams[i].players.length + 1}`);
+      while (M.teams[i].players.length < need) M.teams[i].players.push(`Player ${M.teams[i].players.length + 1}`);
     }
     M.status = "live";
     M.innings = [newInnings(M.battingFirst)];
@@ -322,7 +372,7 @@ function addBall(r, x = "", xr = 0, w = null) {
   inn.cur = c;
   const end = inningsOver(inn, S);
   if (end) { inn.closed = true; inn.endReason = end; finishCheck(); }
-  pendingNotify = buildNotes(inn, ball, before, S, end);
+  pendingNotify = withPublicNames(() => buildNotes(inn, ball, before, S, end));
   mod = "";
   commit();
 }
@@ -357,7 +407,7 @@ function endInningsManually() {
   const inn = curInn(), S = computeInnings(inn);
   inn.closed = true; inn.endReason = "Declared / ended";
   finishCheck();
-  pendingNotify = buildNotes(inn, null, S, S, inn.endReason);
+  pendingNotify = withPublicNames(() => buildNotes(inn, null, S, S, inn.endReason));
   commit();
 }
 

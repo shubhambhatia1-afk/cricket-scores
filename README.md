@@ -26,8 +26,14 @@ Runs entirely on Cloudflare (Workers + Durable Objects), free-tier friendly. No 
 - **One link for parents:** the home page lists every live, upcoming and recent match automatically. Post that link on the school website.
 - **Facebook:** each match link shows the school logo and the live score in the post preview. Use *Share → Share on Facebook*.
 - **School website embed:** *Share* gives two `<iframe>` snippets — a single live match, or a box listing all live & recent matches.
-- **Privacy:** at setup, *Shorten surnames to an initial* (on by default) stores "Sam Jones" as "Sam J." so full names never go online.
-  Untick *Show this match on the public home page* for matches that shouldn't be listed. Check the school's media-consent list before publishing names.
+- **Student privacy** (setup → 🔒 Student privacy):
+  - Choose how names appear publicly: *First name + initial* (default, "Sam J."), *First name only*, *Initials only* ("S.J."), or *Full names* (only with consent for every student).
+  - Tap any student to hide them completely — they appear as "Player 3" everywhere public (for students not on the media-consent list).
+  - A live preview shows exactly what parents will see.
+  - **Full names never leave the scorer's device.** The browser sends only public names, and the server re-applies the rules on every save and every read
+    (`public/privacy.js` is shared by both), so the website, API, Facebook previews, big screen, website embed and push notifications can't show a full name.
+  - Pages are marked `noindex` and `robots.txt` blocks search engines (Facebook's link-preview crawler is still allowed).
+  - Untick *Show this match on the public home page* for matches that shouldn't be listed.
 
 ## How to use
 1. Open the site → **New match** → enter a title and a scorer PIN → *Create match*.

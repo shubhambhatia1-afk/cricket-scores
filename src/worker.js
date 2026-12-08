@@ -3,6 +3,8 @@
 // and subscribed devices (incl. iPhones with the app on the home screen) get Web Push alerts.
 import { generateVapidKeys, sendPush } from "./webpush.js";
 import brand from "../brand.json";
+import "../public/privacy.js"; // defines globalThis.CricketPrivacy (same rules the browser uses)
+const { publicData } = globalThis.CricketPrivacy;
 
 const KEYS_NAME = "vapid:keys"; // reserved DO names (a colon can't appear in a match id)
 const HUB_NAME = "index:hub";
@@ -107,6 +109,7 @@ async function serveHtml(req, env, url) {
   }
   const img = new URL(B.logo || "/icon-512.png", url).href;
   const head = `
+<meta name="robots" content="noindex, nofollow">
 <meta name="description" content="${escHtml(desc)}">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="${escHtml(B.appName)}">
@@ -127,6 +130,7 @@ async function serveHtml(req, env, url) {
   const res = new Response(out.body, out);
   res.headers.set("content-type", "text/html; charset=utf-8");
   res.headers.set("cache-control", "no-cache");
+  res.headers.set("x-robots-tag", "noindex, nofollow");
   return res;
 }
 
@@ -159,7 +163,8 @@ export class MatchRoom {
   // ----- match data -----
   async load() {
     const [data, pinHash] = await Promise.all([this.state.storage.get("data"), this.state.storage.get("pin")]);
-    return { data: data ?? null, pinHash: pinHash ?? null };
+    // names are cleaned on the way out too, so older matches stored before this rule are covered
+    return { data: data ? publicData(data) : null, pinHash: pinHash ?? null };
   }
 
   async write(pin, data, notify, origin) {
@@ -167,6 +172,7 @@ export class MatchRoom {
     const h = await sha(String(pin ?? ""));
     if (pinHash && pinHash !== h) return { ok: false, error: "Wrong scorer PIN" };
     if (!pinHash) await this.state.storage.put("pin", h);
+    data = publicData(data); // never store a name the privacy settings don't allow
     data.updatedAt = Date.now();
     await this.state.storage.put("data", data);
     this.broadcast(JSON.stringify({ type: "state", data }));
