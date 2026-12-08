@@ -293,6 +293,21 @@ export class MatchRoom {
       const { data, pinHash } = await this.load();
       return Response.json({ data, locked: !!pinHash });
     }
+    if (req.method === "DELETE") {
+      // needs this match's scorer PIN, or the site-wide ADMIN_PIN secret if one is set in Cloudflare
+      const body = await req.json().catch(() => ({}));
+      const { data, pinHash } = await this.load();
+      const given = String(body.pin ?? "");
+      const admin = this.env.ADMIN_PIN && given === String(this.env.ADMIN_PIN);
+      if (!admin && (!pinHash || pinHash !== (await sha(given)))) return Response.json({ ok: false, error: "Wrong PIN" }, { status: 403 });
+      const id = data?.id || url.pathname.split("/")[3]?.toUpperCase();
+      this.broadcast(JSON.stringify({ type: "deleted" }));
+      for (const ws of this.state.getWebSockets()) { try { ws.close(1000, "deleted"); } catch {} }
+      await this.state.storage.deleteAlarm();
+      await this.state.storage.deleteAll();
+      try { await hubStub(this.env).fetch("https://internal/hub", { method: "POST", body: JSON.stringify({ id, remove: true }) }); } catch {}
+      return Response.json({ ok: true });
+    }
     if (req.method === "PUT") {
       const body = await req.json().catch(() => null);
       if (!body || typeof body.data !== "object") return new Response("Bad request", { status: 400 });

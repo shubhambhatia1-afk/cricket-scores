@@ -34,6 +34,8 @@ Runs entirely on Cloudflare (Workers + Durable Objects), free-tier friendly. No 
     (`public/privacy.js` is shared by both), so the website, API, Facebook previews, big screen, website embed and push notifications can't show a full name.
   - Pages are marked `noindex` and `robots.txt` blocks search engines (Facebook's link-preview crawler is still allowed).
   - Untick *Show this match on the public home page* for matches that shouldn't be listed.
+- **Deleting matches:** on the home page tap *🗑 Delete past matches*, or the 🗑 button inside a match. It needs that match's scorer PIN.
+  To delete matches whose PIN is lost, set an `ADMIN_PIN` secret in Cloudflare (Workers & Pages → cricket-scores → Settings → Variables and Secrets); that PIN can delete any match.
 
 ## How to use
 1. Open the site → **New match** → enter a title and a scorer PIN → *Create match*.

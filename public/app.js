@@ -190,6 +190,12 @@ function connect() {
   ws.onmessage = (e) => {
     if (e.data === "pong") return;
     const msg = JSON.parse(e.data);
+    if (msg.type === "deleted") {
+      M = null; isScorer = false; ws.onclose = null;
+      try { localStorage.removeItem("pin_" + MID); localStorage.removeItem("names_" + MID); localStorage.setItem("recent", JSON.stringify(recent().filter((x) => x.id !== MID))); } catch {}
+      app.innerHTML = `<div class="card"><h2>This match has been removed</h2><p class="muted">The scorer deleted it.</p><a class="btn" href="/">See all matches</a></div>`;
+      return;
+    }
     if (msg.type === "state") {
       if (saving && isScorer) return; // our own write is in flight
       if (!msg.data && !M) { M = null; render(); return; }
@@ -202,22 +208,41 @@ function connect() {
 // ---------- home ----------
 function hubItem(x) {
   const badge = x.status === "live" ? `<span class="pill live">● LIVE</span>` : x.status === "result" ? `<span class="pill">Result</span>` : `<span class="pill soon">Upcoming</span>`;
-  return `<a class="hub-item" href="/?m=${esc(x.id)}" ${VIEW === "embed" ? 'target="_blank" rel="noopener"' : ""}>
+  return `<div class="hub-row"><a class="hub-item" href="/?m=${esc(x.id)}" ${VIEW === "embed" ? 'target="_blank" rel="noopener"' : ""}>
     <div class="hub-top">${badge}<span class="hub-title">${esc(x.title)}</span><span class="muted hub-time">${timeAgo(x.updatedAt)}</span></div>
-    <div class="hub-line">${esc(x.line || "")}</div></a>`;
+    <div class="hub-line">${esc(x.line || "")}</div></a>${manageMode ? `<button class="hub-del danger" data-del="${esc(x.id)}" data-title="${esc(x.title)}" title="Delete this match">🗑 Delete</button>` : ""}</div>`;
 }
 async function loadHub() {
   const el = $("#hubList"); if (!el) return;
   try {
     const { matches } = await fetch("/api/matches").then((r) => r.json());
     el.innerHTML = matches.length ? matches.map(hubItem).join("") : `<p class="muted">No matches yet. Check back on match day!</p>`;
+    el.querySelectorAll("[data-del]").forEach((b) => (b.onclick = () => deleteMatchModal(b.dataset.del, b.dataset.title, loadHub)));
   } catch { el.innerHTML = `<p class="muted">Couldn't load matches — check your connection.</p>`; }
+}
+let manageMode = false;
+/** Ask for the PIN, then delete a match for everyone. Used from the home page and from inside a match. */
+function deleteMatchModal(id, title, after) {
+  const saved = getPin(id) || "";
+  modal(`<h2>Delete match?</h2>
+    <p><b>${esc(title || id)}</b> will be removed from the website for everyone, including its scorecard, charts and alerts. This can't be undone.</p>
+    <label>Scorer PIN for this match${saved ? " (filled in from this device)" : ""}</label><input id="dPin" inputmode="numeric" value="${esc(saved)}" autocomplete="off">
+    <p class="muted" style="font-size:13px;margin:6px 0 0">Forgotten it? The site admin PIN also works, if one has been set up.</p>
+    <div class="row" style="margin-top:14px"><button id="dCancel">Cancel</button><span class="spacer"></span><button class="primary danger-fill" id="dOk">Delete match</button></div>`, (el) => {
+    $("#dCancel", el).onclick = closeModal;
+    $("#dOk", el).onclick = async () => {
+      const res = await fetch("/api/match/" + id, { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ pin: $("#dPin", el).value.trim() }) }).catch(() => null);
+      if (!res || !res.ok) return toast(res && res.status === 403 ? "Wrong PIN — match not deleted" : "Couldn't delete — check your connection");
+      try { localStorage.removeItem("pin_" + id); localStorage.removeItem("names_" + id); localStorage.setItem("recent", JSON.stringify(recent().filter((x) => x.id !== id))); } catch {}
+      closeModal(); toast("Match deleted"); after && after();
+    };
+  });
 }
 function renderHome() {
   $("#matchInfo").textContent = "";
   $("#sync").classList.add("hidden");
   const r = recent();
-  const list = `<div class="card"><div class="row" style="margin-bottom:6px"><h2 style="margin:0">Live &amp; recent matches</h2><span class="spacer"></span><button id="hubRefresh" title="Refresh">↻</button></div><div id="hubList" class="hub"><p class="muted">Loading…</p></div></div>`;
+  const list = `<div class="card"><div class="row" style="margin-bottom:6px"><h2 style="margin:0">Live &amp; recent matches</h2><span class="spacer"></span><button id="hubRefresh" title="Refresh">↻</button></div><div id="hubList" class="hub"><p class="muted">Loading…</p></div>${VIEW === "embed" ? "" : `<div class="row" style="margin-top:10px"><span class="spacer"></span><button id="hubManage" class="small-btn">${manageMode ? "Done" : "🗑 Delete past matches"}</button></div>`}</div>`;
   clearInterval(renderHome._t); renderHome._t = setInterval(loadHub, 20000);
   if (VIEW === "embed") { app.innerHTML = list; loadHub(); $("#hubRefresh").onclick = loadHub; return; }
   app.innerHTML = `
@@ -244,6 +269,7 @@ function renderHome() {
   </div></details>
   <div class="card qr-card"><div class="qr-mini">${qrSvg(location.origin + "/")}</div><div><h3>Share with parents</h3><p class="muted" style="margin:0 0 10px">Every match appears at <b>${esc(location.host)}</b> automatically. Scan, print or download the QR code.</p><a class="btn" href="/?view=qr">🖨 Printable QR poster</a></div></div>`;
   loadHub(); $("#hubRefresh").onclick = loadHub;
+  $("#hubManage").onclick = () => { manageMode = !manageMode; renderHome(); };
   $("#nGo").onclick = async () => {
     const title = $("#nTitle").value.trim() || "Cricket match";
     const p = $("#nPin").value.trim();
@@ -707,7 +733,7 @@ function renderMatch() {
       <a class="btn" href="/?m=${esc(MID)}&view=tv" target="_blank" rel="noopener" title="Big-screen scoreboard for a TV or projector">📺 Big screen</a>
       <button id="alertBtn">${alertPrefs() ? "🔔 On" : "🔔 Alerts"}</button>
       <button id="shareBtn" title="${esc(share)}">🔗 Share</button>
-      ${isScorer ? `<span class="badge">Scorer</span>` : `<button id="scoreBtn">Score</button>`}
+      ${isScorer ? `<span class="badge">Scorer</span><button id="delMatchBtn" class="danger" title="Delete this match">🗑</button>` : `<button id="scoreBtn">Score</button>`}
     </div>${body}`;
   bindMatch(share);
 }
@@ -717,6 +743,7 @@ function bindMatch(share) {
   $("#shareBtn").onclick = () => shareModal(share);
   const sb = $("#scoreBtn"); if (sb) sb.onclick = askPin;
   $("#alertBtn").onclick = alertsModal;
+  const dm = $("#delMatchBtn"); if (dm) dm.onclick = () => deleteMatchModal(MID, M.title, () => (location.href = "/"));
   bindCharts(app);
   if (!isScorer) return;
   app.querySelectorAll("[data-edit]").forEach((b) => (b.onclick = () => { const [i, j] = b.dataset.edit.split(":").map(Number); editBallModal(i, j); }));
