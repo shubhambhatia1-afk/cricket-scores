@@ -387,3 +387,97 @@ function editBallModal(ii, bi) {
     refresh();
   });
 }
+
+// ======================= EDIT MATCH (during a live match) =======================
+/** Scorer-only panel to change match details, players, overs and who is at the crease. */
+function editMatchModal() {
+  const live = curInn();
+  const S = live ? computeInnings(live) : null;
+  const ps = P.settings(M);
+  const hidden = [0, 1].map((t) => new Set(ps.hidden[t] || []));
+  const crease = live && !live.closed && M.status !== "done";
+
+  const playerRows = (t) => M.teams[t].players.map((n, i) => `
+    <div class="ed-player"><span class="muted ed-num">${i + 1}</span><input data-p="${t}:${i}" value="${esc(n)}" autocapitalize="words">
+      <button type="button" class="chip ${hidden[t].has(i) ? "on" : ""}" data-hidep="${t}:${i}" title="Hide this name publicly">${hidden[t].has(i) ? "🙈 Hidden" : "Hide"}</button></div>`).join("");
+  const sel = (id, list, names, cur) => `<select id="${id}">${list.map((i) => `<option value="${i}" ${i === cur ? "selected" : ""}>${esc(names[i])}</option>`).join("")}</select>`;
+
+  let creaseHtml = "";
+  if (crease) {
+    const bP = M.teams[live.bat].players, wP = M.teams[live.bowl].players;
+    const gone = (i) => S.bat[i]?.out && S.bat[i].out.how !== "Retired";
+    const canBat = bP.map((_, i) => i).filter((i) => !gone(i));
+    creaseHtml = `<h3 style="margin-top:16px">At the crease now</h3>
+      <div class="grid2" style="gap:8px">
+        <div><label>Striker</label>${sel("edS", canBat, bP, live.cur.s)}</div>
+        <div><label>Non-striker</label>${sel("edNS", canBat, bP, live.cur.ns)}</div>
+      </div>
+      <label>Bowler</label>${sel("edB", wP.map((_, i) => i), wP, live.cur.b ?? live.lastBowler)}`;
+  }
+
+  modal(`<h2>✏️ Edit match</h2>
+    <p class="muted" style="font-size:13px;margin:0">Changes go live for everyone when you tap Save. To change the runs or wicket on a ball, use <b>Ball by ball</b> and tap the ball.</p>
+    <label>Match title</label><input id="edTitle" value="${esc(M.title)}">
+    <div class="grid2" style="gap:8px">
+      <div><label>Overs per innings</label><input id="edOvers" type="number" min="1" max="100" value="${M.overs}"></div>
+      <div><label>Players per side</label><input id="edPer" type="number" min="2" max="20" value="${M.perSide}"></div>
+    </div>
+    <label>Toss / notes</label><input id="edToss" value="${esc(M.toss || "")}">
+    ${creaseHtml}
+    ${[0, 1].map((t) => `<h3 style="margin-top:16px">Team ${t + 1}</h3>
+      <label>Team name</label><input id="edTeam${t}" value="${esc(M.teams[t].name)}">
+      <label>Players (batting order)</label><div id="edPlayers${t}">${playerRows(t)}</div>
+      <button type="button" class="small-btn" data-add="${t}" style="margin-top:6px">+ Add player</button>`).join("")}
+    <h3 style="margin-top:16px">🔒 Privacy</h3>
+    <label>Names shown to the public</label>
+    <select id="edMode">${Object.entries(P.MODES).map(([k, l]) => `<option value="${k}" ${k === ps.mode ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>
+    <label class="check"><input type="checkbox" id="edListed" ${M.listed !== false ? "checked" : ""}> Show this match on the public home page</label>
+    <div class="row" style="margin-top:16px;position:sticky;bottom:-18px;background:var(--card);padding:10px 0"><button id="edCancel">Cancel</button><span class="spacer"></span><button class="primary" id="edSave">Save changes</button></div>
+  `, (el) => {
+    const bindHide = () => el.querySelectorAll("[data-hidep]").forEach((b) => (b.onclick = () => {
+      const [t, i] = b.dataset.hidep.split(":").map(Number);
+      hidden[t].has(i) ? hidden[t].delete(i) : hidden[t].add(i);
+      b.classList.toggle("on", hidden[t].has(i)); b.textContent = hidden[t].has(i) ? "🙈 Hidden" : "Hide";
+    }));
+    bindHide();
+    el.querySelectorAll("[data-add]").forEach((b) => (b.onclick = () => {
+      const t = +b.dataset.add, box = $("#edPlayers" + t, el), i = box.querySelectorAll("[data-p]").length;
+      box.insertAdjacentHTML("beforeend", `<div class="ed-player"><span class="muted ed-num">${i + 1}</span><input data-p="${t}:${i}" value="" placeholder="New player" autocapitalize="words"><button type="button" class="chip" data-hidep="${t}:${i}">Hide</button></div>`);
+      bindHide(); box.querySelector(`[data-p="${t}:${i}"]`).focus();
+    }));
+    $("#edCancel", el).onclick = closeModal;
+    $("#edSave", el).onclick = () => {
+      const overs = parseInt($("#edOvers", el).value), per = parseInt($("#edPer", el).value);
+      if (!(overs >= 1)) return toast("Overs must be at least 1");
+      if (!(per >= 2)) return toast("Players per side must be at least 2");
+      // collect player names; blank existing names fall back to "Player N", blank new rows are dropped
+      const teams = [0, 1].map((t) => {
+        const vals = [...el.querySelectorAll(`[data-p^="${t}:"]`)].map((i) => i.value.trim());
+        const out = [];
+        vals.forEach((v, i) => { if (i < M.teams[t].players.length) out.push(v || `Player ${i + 1}`); else if (v) out.push(v); });
+        return out;
+      });
+      if (crease) {
+        const s = +$("#edS", el).value, ns = +$("#edNS", el).value;
+        if (s === ns) return toast("Striker and non-striker must be different");
+      }
+      const legal = live ? S.legal : 0;
+      if (live && !live.closed && overs * 6 <= legal && !confirm(`${oversStr(legal)} overs have already been bowled, so ${overs} overs will end this innings now. Continue?`)) return;
+
+      M.title = $("#edTitle", el).value.trim() || M.title;
+      M.toss = $("#edToss", el).value.trim();
+      M.overs = overs; M.perSide = per;
+      [0, 1].forEach((t) => { M.teams[t].name = $("#edTeam" + t, el).value.trim() || M.teams[t].name; M.teams[t].players = teams[t]; });
+      M.privacy = { mode: $("#edMode", el).value, hidden: [0, 1].map((t) => [...hidden[t]].filter((i) => i < teams[t].length).sort((a, b) => a - b)) };
+      M.listed = $("#edListed", el).checked;
+      if (crease) {
+        live.cur.s = +$("#edS", el).value; live.cur.ns = +$("#edNS", el).value; live.cur.b = +$("#edB", el).value;
+        for (const p of [live.cur.s, live.cur.ns]) if (!live.order.includes(p)) live.order.push(p);
+      }
+      setLocalNames(M.teams);
+      if (M.innings.length) reconcileInnings(M.innings.length - 1, false); // re-check innings end, target and result
+      addRecent(MID, M.title);
+      closeModal(); commit(); toast("Match updated");
+    };
+  });
+}

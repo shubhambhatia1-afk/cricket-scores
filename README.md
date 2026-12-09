@@ -13,6 +13,7 @@ Runs entirely on Cloudflare (Workers + Durable Objects), free-tier friendly. No 
 - Full scorecard: batting (R, B, 4s, 6s, SR, dismissal), extras breakdown, fall of wickets, bowling (O-M-R-W, economy, dots, wides, no-balls)
 - Ball-by-ball over history for each innings
 - Undo last ball, swap ends, change bowler, end innings, automatic result
+- **✏️ Edit match** (scorer, any time during a match): title, team names, toss notes, overs per innings, players per side, rename or add players, hide names, privacy mode, and who is batting/bowling. Cutting the overs below what's been bowled ends the innings; adding overs reopens it.
 - **Edit any ball**: in *Ball by ball*, the scorer taps any delivery to change runs, extras, wicket, batter or bowler — or delete it. All stats, overs, target and result recalculate.
 - **Charts**: worm (cumulative runs vs overs, with wickets and target line), Manhattan (runs per over, wickets marked), scoring breakdown — all with hover/tap tooltips and a table view
 - **📺 Big-screen mode** (`/?m=CODE&view=tv`): a high-contrast scoreboard for a TV or projector — huge score, run rates, batters, bowler, this over, recent overs, last wicket and a live worm chart. Full-screen button keeps the screen awake.

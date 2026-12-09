@@ -264,3 +264,9 @@ button.danger-fill{background:#c0392b;border-color:#c0392b;color:#fff}
 .pinrow{display:flex;gap:6px}
 .pinrow .pin{flex:1;min-width:0;letter-spacing:.08em}
 .kbd-toggle{flex:none;min-width:58px;font-weight:700;font-size:13px}
+
+/* edit match */
+.ed-player{display:flex;align-items:center;gap:6px;margin-top:6px}
+.ed-player input{flex:1;min-width:0}
+.ed-num{width:22px;text-align:right;font-size:12px}
+.ed-player .chip{flex:none;text-decoration:none}

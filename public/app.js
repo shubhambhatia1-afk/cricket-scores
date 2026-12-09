@@ -735,7 +735,8 @@ function renderMatch() {
     body = heroCard() + (isScorer ? scorerCard() : "") +
       `<div class="grid2"><div class="card"><h3>Batting</h3>${battingTable(inn, S)}</div><div class="card"><h3>Bowling</h3>${bowlingTable(inn, S)}</div></div>`;
   } else if (tab === "card") {
-    body = (M.status === "done" ? `<div class="card target">🏆 ${esc(M.result || resultText())}</div>` : "") +
+    body = (isScorer ? `<p class="muted" style="margin:0 0 10px;font-size:14px">✏️ To fix a score, go to <b>Ball by ball</b> and tap the ball. For names, overs or teams use <b>Edit match</b>.</p>` : "") +
+      (M.status === "done" ? `<div class="card target">🏆 ${esc(M.result || resultText())}</div>` : "") +
       M.innings.map((inn, k) => { const S = computeInnings(inn); return `<div class="card"><h2>${esc(M.teams[inn.bat].name)} — ${k ? "2nd" : "1st"} innings <span class="muted" style="font-weight:400">${S.total}/${S.wkts} (${oversStr(S.legal)} ov)</span></h2>${battingTable(inn, S)}<h3 style="margin-top:16px">Bowling — ${esc(M.teams[inn.bowl].name)}</h3>${bowlingTable(inn, S)}</div>`; }).join("");
   } else if (tab === "charts") {
     body = chartsTab();
@@ -750,7 +751,7 @@ function renderMatch() {
       <a class="btn" href="/?m=${esc(MID)}&view=tv" target="_blank" rel="noopener" title="Big-screen scoreboard for a TV or projector">📺 Big screen</a>
       <button id="alertBtn">${alertPrefs() ? "🔔 On" : "🔔 Alerts"}</button>
       <button id="shareBtn" title="${esc(share)}">🔗 Share</button>
-      ${isScorer ? `<span class="badge">Scorer</span><button id="delMatchBtn" class="danger" title="Delete this match">🗑</button>` : `<button id="scoreBtn">Score</button>`}
+      ${isScorer ? `<span class="badge">Scorer</span><button id="editMatchBtn" title="Edit match details, players and overs">✏️ Edit match</button><button id="delMatchBtn" class="danger" title="Delete this match">🗑</button>` : `<button id="scoreBtn">Score</button>`}
     </div>${body}`;
   bindMatch(share);
 }
@@ -760,6 +761,7 @@ function bindMatch(share) {
   $("#shareBtn").onclick = () => shareModal(share);
   const sb = $("#scoreBtn"); if (sb) sb.onclick = askPin;
   $("#alertBtn").onclick = alertsModal;
+  const em = $("#editMatchBtn"); if (em) em.onclick = editMatchModal;
   const dm = $("#delMatchBtn"); if (dm) dm.onclick = () => deleteMatchModal(MID, M.title, () => (location.href = "/"));
   bindCharts(app);
   if (!isScorer) return;
